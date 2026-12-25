@@ -64,6 +64,8 @@ endif ()
 set(all_files
         archive_source.c
         archive_source.h
+        archive_prm.c
+        archive_prm.h
         adaptive_mv_pred.c
         adaptive_mv_pred.h
         aom_dsp_rtcd.c

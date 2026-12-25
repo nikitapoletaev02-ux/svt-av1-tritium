@@ -26,6 +26,7 @@
 #include "resource_coordination_results.h"
 #include "pic_analysis_process.h"
 #include "archive_source.h"
+#include "archive_prm.h"
 #include "pic_analysis_results.h"
 #include "mc_denoise_glue.h"
 #include "reference_object.h"
@@ -2082,8 +2083,15 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
             SVT_ERROR("Unable to preserve immutable archival source frame\n");
             return snapshot_err;
         }
+        const EbErrorType prm_err =
+            svt_av1_archive_prm_analyze(pcs->archive_source_pic, &pcs->archive_prm);
+        if (prm_err != EB_ErrorNone) {
+            SVT_ERROR("Unable to build archival perceptual risk map\n");
+            return prm_err;
+        }
     } else {
         EB_DELETE(pcs->archive_source_pic);
+        svt_av1_archive_prm_deinit(&pcs->archive_prm);
     }
 
     EbObjectWrapper*         work_wrapper[SVT_MCD_MAX_EMITTED];

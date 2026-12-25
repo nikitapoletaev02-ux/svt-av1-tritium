@@ -181,6 +181,11 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     }
 
     if (src->buffer_bit_inc[0]) {
+        for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
+            if (src->buffer[plane] && !src->buffer_bit_inc[plane]) {
+                return EB_ErrorBadParameter;
+            }
+        }
         const uint32_t ss_x = src->color_format == EB_YUV444 ? 0 : 1;
         const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
         const size_t y_count = (size_t)src->y_stride * src->height;

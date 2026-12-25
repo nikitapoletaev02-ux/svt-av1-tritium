@@ -352,6 +352,8 @@ void svt_aom_finalize_roi_map_segmentation(PictureControlSet* pcs, SequenceContr
         }
     }
 
+    segmentation_params->last_active_seg_id = 0;
+    segmentation_params->seg_id_pre_skip    = 0;
     calculate_segmentation_data(segmentation_params);
 }
 

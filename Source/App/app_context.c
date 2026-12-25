@@ -320,7 +320,7 @@ static EbErrorType parse_roi_map_file(EbConfig* app_cfg) {
                     histogram, evt->seg_qp, offset_to_segment,
                     &segment_count)) {
                 ret = EB_ErrorBadParameter;
-                fprintf(stderr, "Error: ROI map event contains no QP offsets\\n");
+                fprintf(stderr, "Error: ROI map event contains no QP offsets\n");
                 break;
             }
             evt->max_seg_id = (int8_t)(segment_count - 1);

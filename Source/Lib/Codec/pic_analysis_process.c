@@ -25,6 +25,7 @@
 
 #include "resource_coordination_results.h"
 #include "pic_analysis_process.h"
+#include "archive_source.h"
 #include "pic_analysis_results.h"
 #include "mc_denoise_glue.h"
 #include "reference_object.h"
@@ -2071,8 +2072,19 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
 
     pcs->is_luma_dominant_input = false;
 
-    // Mariana : save enhanced picture ptr, move this from here
+    // The input descriptor aliases the caller-provided frame. Preserve an
+    // immutable native-depth copy before any preprocessing can modify it.
     pcs->enhanced_unscaled_pic = pcs->enhanced_pic;
+    if (pcs->scs->static_config.archive_quality && !pcs->is_overlay) {
+        const EbErrorType snapshot_err =
+            svt_av1_archive_source_snapshot(pcs->enhanced_pic, &pcs->archive_source_pic);
+        if (snapshot_err != EB_ErrorNone) {
+            SVT_ERROR("Unable to preserve immutable archival source frame\n");
+            return snapshot_err;
+        }
+    } else {
+        EB_DELETE(pcs->archive_source_pic);
+    }
 
     EbObjectWrapper*         work_wrapper[SVT_MCD_MAX_EMITTED];
     PictureParentControlSet* work_pcs[SVT_MCD_MAX_EMITTED];

@@ -59,6 +59,7 @@ if(UNIX AND HAVE_X86_PLATFORM)
 endif()
 
 set(arch_neutral_files
+    ArchiveSourceSnapshotTest.cc
     BitstreamWriterTest.cc
     unit_test.h
     unit_test_utility.c

@@ -1485,6 +1485,7 @@ EbErrorType svt_av1_set_default_params(EbSvtAv1EncConfiguration* config_ptr) {
     config_ptr->enable_daala_filtering   = 0;
     config_ptr->low_memory               = 0;
     config_ptr->hide_banner              = false;
+    config_ptr->archive_quality          = false;
     return return_error;
 }
 
@@ -3313,6 +3314,7 @@ EB_API EbErrorType svt_av1_enc_parse_parameter(EbSvtAv1EncConfiguration* config_
         {"alt-ssim-tuning", &config_struct->alt_ssim_tuning},
         {"auto-tiling", &config_struct->auto_tiling},
         {"hide-banner", &config_struct->hide_banner},
+        {"archive-quality", &config_struct->archive_quality},
     };
     const size_t bool_opts_size = sizeof(bool_opts) / sizeof(bool_opts[0]);
 

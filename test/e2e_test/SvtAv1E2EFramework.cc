@@ -116,7 +116,8 @@ SvtAv1E2ETestFramework::SvtAv1E2ETestFramework()
       enable_invert_tile_decoding(false),
       enc_config_(create_enc_config()),
       insert_blank_interval(0),
-      enable_roi_map_test_(false) {
+      enable_roi_map_test_(false),
+      enable_archive_quality_test_(false) {
 }
 
 SvtAv1E2ETestFramework::~SvtAv1E2ETestFramework() {
@@ -135,6 +136,8 @@ void SvtAv1E2ETestFramework::config_test() {
                 insert_blank_interval = std::stoi(x.second);
             } else if (x.first == "EnableRoiMap") {
                 enable_roi_map_test_ = std::stoi(x.second) != 0;
+            } else if (x.first == "ArchiveQuality") {
+                enable_archive_quality_test_ = std::stoi(x.second) != 0;
             } else {
                 ASSERT_EQ(
                     set_enc_config(
@@ -163,6 +166,8 @@ void SvtAv1E2ETestFramework::update_enc_setting() {
         setup_src_param(video_src_, av1enc_ctx_.enc_params);
         if (enable_roi_map_test_)
             av1enc_ctx_.enc_params.enable_roi_map = true;
+        if (enable_archive_quality_test_)
+            av1enc_ctx_.enc_params.archive_quality = true;
         if (recon_queue_)
             av1enc_ctx_.enc_params.recon_enabled = 1;
     }

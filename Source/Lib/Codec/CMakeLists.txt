@@ -62,6 +62,8 @@ include_directories(${PROJECT_SOURCE_DIR}/Source/API/
 endif ()
 
 set(all_files
+        archive_source.c
+        archive_source.h
         adaptive_mv_pred.c
         adaptive_mv_pred.h
         aom_dsp_rtcd.c

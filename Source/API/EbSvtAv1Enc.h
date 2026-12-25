@@ -1479,6 +1479,18 @@ typedef struct EbSvtAv1EncConfiguration {
      */
     uint32_t mc_denoise_mem_limit;
 
+    /**
+     * @brief Keep an unmodified native-depth copy of each input frame before
+     * in-place preprocessing, for archival perceptual analysis and
+     * post-decode quality validation.
+     * 0: disabled
+     * 1: enabled
+     * Default is 0. May allocate one full source-frame buffer for each
+     * PictureParentControlSet object that processes a frame; peak memory
+     * therefore scales with the configured picture-control-set pool size.
+     */
+    bool archive_quality;
+
     /* The padding reserve is exhausted; this public struct no longer keeps
      * ABI compatibility with older releases. */
 } EbSvtAv1EncConfiguration;

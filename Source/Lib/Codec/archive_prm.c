@@ -181,6 +181,9 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     }
 
     if (src->buffer_bit_inc[0]) {
+        if (src->bit_depth != EB_TEN_BIT) {
+            return EB_ErrorBadParameter;
+        }
         for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
             if (src->buffer[plane] && !src->buffer_bit_inc[plane]) {
                 return EB_ErrorBadParameter;
@@ -190,6 +193,11 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
         const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
         const size_t padded_height = (size_t)src->height + 2u * src->border;
         const size_t chroma_height = (padded_height + ss_y) >> ss_y;
+        if ((src->y_stride && padded_height > SIZE_MAX / src->y_stride) ||
+            (src->u_buffer && src->u_stride && chroma_height > SIZE_MAX / src->u_stride) ||
+            (src->v_buffer && src->v_stride && chroma_height > SIZE_MAX / src->v_stride)) {
+            return EB_ErrorInsufficientResources;
+        }
         const size_t y_count = (size_t)src->y_stride * padded_height;
         const size_t u_count = src->u_buffer ? (size_t)src->u_stride * chroma_height : 0;
         const size_t v_count = src->v_buffer ? (size_t)src->v_stride * chroma_height : 0;
@@ -198,6 +206,9 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
         }
 
         const size_t total = y_count + u_count + v_count;
+        if (total > SIZE_MAX / sizeof(uint16_t)) {
+            return EB_ErrorInsufficientResources;
+        }
         EB_MALLOC_ARRAY(*scratch_ptr, total);
         uint16_t* const y_base = *scratch_ptr;
         uint16_t* const u_base = src->u_buffer ? y_base + y_count : NULL;

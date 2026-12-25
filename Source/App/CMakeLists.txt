@@ -128,6 +128,8 @@ set(all_files
     app_film_grain.h
     app_context.c
     app_context.h
+    roi_map_utils.c
+    roi_map_utils.h
     app_input_y4m.c
     app_input_y4m.h
     app_main.c

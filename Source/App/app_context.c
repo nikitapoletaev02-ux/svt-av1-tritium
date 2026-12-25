@@ -22,6 +22,7 @@
 #include "EbSvtAv1Metadata.h"
 #include "app_context.h"
 #include "app_config.h"
+#include "roi_map_utils.h"
 #if DEBUG_ROI
 #include <inttypes.h>
 #endif
@@ -204,20 +205,7 @@ static EbErrorType preload_frames_info_ram(EbConfig* app_cfg) {
     return return_error;
 }
 
-static int16_t roi_map_weighted_median(const size_t histogram[511], int low, int high, size_t rank) {
-    size_t cumulative = 0;
-    for (int qp_offset = low; qp_offset <= high; ++qp_offset) {
-        cumulative += histogram[qp_offset + 255];
-        if (cumulative >= rank) {
-            return (int16_t)qp_offset;
-        }
-    }
-    return (int16_t)high;
-}
-
 static EbErrorType parse_roi_map_file(EbConfig* app_cfg) {
-    enum { MAX_SEGMENTS = 8 };
-
     FILE* file = app_cfg->roi_map_file;
     if (file == NULL) {
         return EB_ErrorBadParameter;
@@ -326,52 +314,24 @@ static EbErrorType parse_roi_map_file(EbConfig* app_cfg) {
             for (i = 0; i < map_num; ++i) {
                 ++histogram[qp_map[i] + 255];
             }
-            int unique_offsets = 0;
-            for (int qp_offset = -255; qp_offset <= 255; ++qp_offset) {
-                unique_offsets += histogram[qp_offset + 255] != 0;
+            uint8_t offset_to_segment[SVT_AV1_ROI_QP_OFFSET_COUNT];
+            uint8_t segment_count = 0;
+            if (!svt_av1_roi_map_compress_histogram(
+                    histogram, evt->seg_qp, offset_to_segment,
+                    &segment_count)) {
+                ret = EB_ErrorBadParameter;
+                fprintf(stderr, "Error: ROI map event contains no QP offsets\n");
+                break;
             }
+            evt->max_seg_id = (int8_t)(segment_count - 1);
 
-            int8_t  offset_group[511];
-            int16_t group_qp[MAX_SEGMENTS];
-            memset(offset_group, -1, sizeof(offset_group));
-            const size_t target_group_size = unique_offsets <= MAX_SEGMENTS
-                ? 1
-                : (map_num + (size_t)MAX_SEGMENTS - 1) / (size_t)MAX_SEGMENTS;
-            size_t       group_size        = 0;
-            int          group_low         = -255;
-            int          group_high        = -255;
-            int          group_count       = 0;
-            for (int qp_offset = -255; qp_offset <= 255; ++qp_offset) {
-                if (histogram[qp_offset + 255] == 0) {
-                    continue;
-                }
-                if (group_size >= target_group_size && group_count < MAX_SEGMENTS - 1) {
-                    group_qp[group_count++] = roi_map_weighted_median(
-                        histogram, group_low, group_high, (group_size + 1) / 2);
-                    group_size = 0;
-                }
-                if (group_size == 0) {
-                    group_low = qp_offset;
-                }
-                group_high                    = qp_offset;
-                offset_group[qp_offset + 255] = (int8_t)group_count;
-                group_size += histogram[qp_offset + 255];
-            }
-            if (group_size > 0) {
-                group_qp[group_count++] = roi_map_weighted_median(
-                    histogram, group_low, group_high, (group_size + 1) / 2);
-            }
-            evt->max_seg_id = (int8_t)(group_count - 1);
-            for (int group = 0; group < group_count; ++group) {
-                evt->seg_qp[group_count - group - 1] = group_qp[group];
-            }
             if (evt->seg_qp[0] < 0) {
                 fprintf(stderr, "Warning: All qp offsets are negative may result in undecodable bitstream\n");
             }
 
-            // translate the qp offset map provided in the ROI map file to a segment id map.
+            // Translate the input QP offsets to their compressed AV1 segment IDs.
             for (i = 0; i < map_num; ++i) {
-                evt->b64_seg_map[i] = (uint8_t)(group_count - offset_group[qp_map[i] + 255] - 1);
+                evt->b64_seg_map[i] = offset_to_segment[qp_map[i] + 255];
             }
 
             ++roi_map->evt_num;

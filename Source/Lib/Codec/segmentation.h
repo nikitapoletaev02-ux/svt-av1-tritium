@@ -19,6 +19,33 @@
 #include "rc_process.h"
 #include "utility.h"
 
+/*
+ * Select the segment that provides the strongest ROI protection.
+ *
+ * A lower ALT_Q delta means a lower effective Q-index and therefore stronger
+ * protection. Segment IDs are deliberately not used as a proxy for quality:
+ * their numeric ordering is an implementation detail of the ROI map encoder.
+ *
+ * MAX_SEGMENTS is the sentinel for "no segment selected yet".
+ */
+static INLINE uint8_t svt_aom_roi_map_choose_more_protective_segment_id(
+    uint8_t current_segment_id, int16_t current_qp_delta,
+    uint8_t candidate_segment_id, int16_t candidate_qp_delta) {
+    if (candidate_segment_id >= MAX_SEGMENTS) {
+        return current_segment_id;
+    }
+    if (current_segment_id >= MAX_SEGMENTS) {
+        return candidate_segment_id;
+    }
+    if (candidate_qp_delta < current_qp_delta) {
+        return candidate_segment_id;
+    }
+    if (candidate_qp_delta > current_qp_delta) {
+        return current_segment_id;
+    }
+    return current_segment_id < candidate_segment_id ? current_segment_id : candidate_segment_id;
+}
+
 void svt_aom_apply_segmentation_based_quantization(PictureControlSet* pcs, SuperBlock* sb_ptr, BlkStruct* blk_ptr,
                                                    const BlockSize bsize, const int org_x, const int org_y);
 

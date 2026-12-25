@@ -1485,8 +1485,9 @@ typedef struct EbSvtAv1EncConfiguration {
      * post-decode quality validation.
      * 0: disabled
      * 1: enabled
-     * Default is 0. Adds approximately one source-frame buffer per in-flight
-     * picture.
+     * Default is 0. May allocate one full source-frame buffer for each
+     * PictureParentControlSet object that processes a frame; peak memory
+     * therefore scales with the configured picture-control-set pool size.
      */
     bool archive_quality;
 

@@ -824,3 +824,50 @@ Validation:
 - Static ownership and call-order review completed.
 - Unit tests are registered but not executed; full C/C++ build, ASan/UBSan integration, E2E, and high-resolution memory profiling remain pending.
 - The immutable snapshot is a data foundation only; PRM consumers and post-decode guard are future work.
+
+### P1.1 — Source-derived multi-axis PRM features
+
+**Code:** draft stacked PR [#6](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/6)
+**Branch:** `p1-1-perceptual-risk-map`, based on P1.0.
+
+Implemented:
+- Add a 16x16-cell source-derived PRM map stored per PCS object and built at Picture Analysis start from the immutable source snapshot.
+- Record per-cell mean luma, luma variance, mean absolute gradient, mean absolute Laplacian response, and chroma variance.
+- Calculate separate provisional shadow, texture/high-frequency, edge, and chroma risk indicators.
+- Add spatial confidence and per-axis validity flags. Temporal risk remains explicitly invalid in this single-frame pass.
+- For split 10-bit input, use SVT's existing `svt_aom_pack_highbd_pic()` to reconstruct native-depth samples before analysis; packed high-bit-depth descriptors are read directly.
+- Reuse the risk-map cell allocation when the number of cells is unchanged and release it with the PCS object.
+- Add unit cases for flat fields, dark gradients, checkerboard texture, chroma activity, split and packed 10-bit, and cell-buffer reuse.
+
+Interpretation limits:
+- Risk-score multipliers are provisional engineering heuristics, not calibrated visual-quality thresholds.
+- The feature map is diagnostic only. It does not yet adjust QP, lambda, partition search, filters, or recode behavior.
+- An unavailable temporal score is not evidence of zero temporal risk; its validity mask remains unset.
+
+Validation:
+- Static call-order and ownership inspection completed.
+- Unit tests are registered but have not been executed.
+- Full C/C++ build, ASan/UBSan, E2E decode, high-resolution memory profiling, and subjective calibration remain pending.
+
+### P1.2 — Tail-aware independent PRM summaries
+
+**Code:** draft stacked PR [#7](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/7)
+**Branch:** `p1-2-prm-tail-aware-summary`, based on P1.1.
+
+Implemented:
+- Add separate frame summaries for shadow, texture, edge, chroma, and temporal axes.
+- Each valid axis records valid-cell count, mean, p95, p99, p99.9, maximum, number of cells strictly above p99, and multiplicity of the maximum.
+- Percentiles are computed from exact 256-bin histograms with ceiling rank semantics.
+- Only cells whose feature-validity mask includes the axis contribute to that axis summary.
+- Axes remain independent. No scalar composite risk score is created.
+- Temporal summary remains invalid when no temporal feature was measured.
+- Add synthetic tests where one extreme cell exists among 100 low-risk cells; verify the low mean does not erase its p99.9/max/tail count.
+
+Interpretation limits:
+- Summary statistics are diagnostic only and do not change encoder decisions.
+- Percentiles are cell-based, not pixel-count weighted. Cell confidence remains available for future weighting studies.
+- Risk indicators still need blinded subjective calibration and a content regression corpus.
+
+Validation:
+- Static source review completed; full C/C++ build and GoogleTest have not run.
+- E2E, high-resolution memory profiling, and subjective calibration remain pending.

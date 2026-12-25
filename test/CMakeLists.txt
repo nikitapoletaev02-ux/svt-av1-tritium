@@ -100,6 +100,7 @@ endif()
 
 set(multi_arch_files
     AdaptiveScanTest.cc
+    ArchiveSourceSnapshotTest.cc
     BlockErrorTest.cc
     CdefTest.cc
     CompoundUtilTest.cc

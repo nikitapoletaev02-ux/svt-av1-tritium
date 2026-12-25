@@ -48,6 +48,7 @@ set(all_files
     ../../Source/App/app_input_y4m.c
     ../../Source/App/app_film_grain.c
     ../../Source/App/app_context.c
+    ../../Source/App/roi_map_utils.c
     ../../Source/App/app_output_ivf.c
     CompareTools.h
     ConfigEncoder.cc

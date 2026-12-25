@@ -71,6 +71,8 @@ set(arch_neutral_files
     GlobalMotionUtilTest.cc
     IntraBcUtilTest.cc
     ResizeTest.cc
+    RoiMapTest.cc
+    ../Source/App/roi_map_utils.c
     TestEnv.c
     TxfmCommon.h
     acm_random.h

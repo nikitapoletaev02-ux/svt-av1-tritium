@@ -774,6 +774,70 @@ INSTANTIATE_TEST_SUITE_P(SEGMENTTEST, SegmentTest,
                          ::testing::ValuesIn(generate_aq_mode_1_settings()),
                          EncTestSetting::GetSettingName);
 
+// ROI map integration coverage. These tests inject the same ROI_MAP_EVENT
+// payload used by applications, then compare encoder reconstruction with an
+// independent AV1 decoder.
+class RoiMapEventE2ETest : public SvtAv1E2ETestFramework {
+  protected:
+    void config_test() override {
+        enable_decoder = true;
+        enable_recon = true;
+        enable_stat = true;
+        enable_config = true;
+        SvtAv1E2ETestFramework::config_test();
+    }
+};
+
+static std::vector<TestFrameEvent> make_roi_map_events(int block_size, int pattern) {
+    return {std::make_tuple("RoiMapEvent", 0, ROI_MAP_EVENT,
+                            std::vector<std::string>{std::to_string(block_size),
+                                                     std::to_string(pattern)})};
+}
+
+static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
+    std::vector<EncTestSetting> settings;
+
+    EncSetting low_q_16 = {
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
+        {"RateControlMode", "0"}, {"QP", "1"}, {"EncoderMode", "7"},
+        {"AdaptiveQuantization", "2"}, {"EnableVarianceBoost", "1"},
+        {"VarianceBoostStrength", "4"}, {"LevelOfParallelism", "2"}};
+    settings.emplace_back("RoiMap16LowQVarianceBoost", low_q_16, roi_map_test_vectors,
+                          make_roi_map_events(16, 0));
+
+    EncSetting low_q_64 = {
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "64"},
+        {"RateControlMode", "0"}, {"QP", "1"}, {"EncoderMode", "7"},
+        {"AdaptiveQuantization", "1"}, {"EnableVarianceBoost", "1"},
+        {"VarianceBoostStrength", "4"}, {"LevelOfParallelism", "2"}};
+    settings.emplace_back("RoiMap64LowQVarianceBoost", low_q_64, roi_map_test_vectors,
+                          make_roi_map_events(64, 1));
+
+    EncSetting cbr_recode = {
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
+        {"EncoderMode", "11"}, {"RealTime", "1"}, {"HierarchicalLevels", "0"},
+        {"FrameRateNumerator", "30"}, {"FrameRateDenominator", "1"},
+        {"TargetBitRate", "50"}, {"RateControlMode", "2"}, {"Keyint", "3000"},
+        {"PredStructure", "1"}, {"LevelOfParallelism", "1"},
+        {"BufSz", "100"}, {"BufInitialSz", "66"}, {"BufOptimalSz", "50"},
+        {"UnderShootPct", "100"}, {"OverShootPct", "100"},
+        {"RecodeLoop", "1"}, {"EnableVarianceBoost", "1"},
+        {"VarianceBoostStrength", "4"}};
+    settings.emplace_back("RoiMap16RtcCbrRecode", cbr_recode, roi_map_test_vectors,
+                          make_roi_map_events(16, 2));
+
+    return settings;
+}
+
+TEST_P(RoiMapEventE2ETest, EncodeAndDecodeRoiMapEvent) {
+    run_death_test();
+}
+
+INSTANTIATE_TEST_SUITE_P(ROI_MAP_E2E, RoiMapEventE2ETest,
+                         ::testing::ValuesIn(generate_roi_map_e2e_settings()),
+                         EncTestSetting::GetSettingName);
+
+
 static std::vector<TestFrameEvent> generate_alternating_rate_events() {
     std::vector<TestFrameEvent> events;
     for (uint32_t f = 1; f < 100; f++) {

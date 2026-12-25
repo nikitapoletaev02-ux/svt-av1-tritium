@@ -114,7 +114,8 @@ SvtAv1E2ETestFramework::SvtAv1E2ETestFramework()
       enable_config(false),
       enable_invert_tile_decoding(false),
       enc_config_(create_enc_config()),
-      insert_blank_interval(0) {
+      insert_blank_interval(0),
+      enable_roi_map_test_(false) {
 }
 
 SvtAv1E2ETestFramework::~SvtAv1E2ETestFramework() {
@@ -131,6 +132,8 @@ void SvtAv1E2ETestFramework::config_test() {
         for (const auto &x : enc_setting.setting) {
             if (x.first == "BlankFrame") {
                 insert_blank_interval = std::stoi(x.second);
+            } else if (x.first == "EnableRoiMap") {
+                enable_roi_map_test_ = std::stoi(x.second) != 0;
             } else {
                 ASSERT_EQ(
                     set_enc_config(
@@ -157,6 +160,8 @@ void SvtAv1E2ETestFramework::update_enc_setting() {
     if (enable_config) {
         av1enc_ctx_.enc_params = enc_config_->config;
         setup_src_param(video_src_, av1enc_ctx_.enc_params);
+        if (enable_roi_map_test_)
+            av1enc_ctx_.enc_params.enable_roi_map = true;
         if (recon_queue_)
             av1enc_ctx_.enc_params.recon_enabled = 1;
     }
@@ -291,6 +296,9 @@ void SvtAv1E2ETestFramework::deinit_test() {
     ASSERT_EQ(return_error, EB_ErrorNone)
         << "svt_av1_enc_deinit_handle return error:" << return_error;
     av1enc_ctx_.enc_handle = nullptr;
+    // ROI_MAP_EVENT payloads are passed through the API by pointer, not copied.
+    // Keep the map and event alive until the encoder has fully deinitialized.
+    roi_map_event_storage_.clear();
 
     // Clear the intput and output buffer
     if (av1enc_ctx_.output_stream_buffer != nullptr) {
@@ -393,6 +401,64 @@ void SvtAv1E2ETestFramework::gen_frame_event(const EncTestSetting &setting,
                 new_node->node_type = REF_FRAME_SCALING_EVENT;
                 new_node->data = data;
             } break;
+            case ROI_MAP_EVENT: {
+                const std::vector<std::string> &params = std::get<3>(event);
+                ASSERT_GE(params.size(), 2u);
+                const int block_size = std::stoi(params[0]);
+                const int pattern = std::stoi(params[1]);
+                ASSERT_TRUE(block_size == 16 || block_size == 64);
+
+                const uint32_t map_columns =
+                    (av1enc_ctx_.enc_params.source_width + block_size - 1) / block_size;
+                const uint32_t map_rows =
+                    (av1enc_ctx_.enc_params.source_height + block_size - 1) / block_size;
+                ASSERT_GT(map_columns, 0u);
+                ASSERT_GT(map_rows, 0u);
+
+                std::unique_ptr<RoiMapEventStorage> storage(new RoiMapEventStorage());
+                storage->event.start_picture_number = frame_count;
+                storage->event.max_seg_id = 3;
+                storage->event.seg_qp[0] = 0;
+                storage->event.seg_qp[1] = -24;
+                storage->event.seg_qp[2] = -12;
+                storage->event.seg_qp[3] = 8;
+                storage->event.next = nullptr;
+                storage->segment_map.resize((size_t)map_columns * map_rows);
+
+                for (uint32_t y = 0; y < map_rows; ++y) {
+                    for (uint32_t x = 0; x < map_columns; ++x) {
+                        uint8_t segment_id = 0;
+                        switch (pattern) {
+                        case 0:
+                            // Dense four-class pattern: most coding blocks
+                            // overlap multiple 16x16 ROI cells.
+                            segment_id = (uint8_t)((x + 3 * y) & 3);
+                            break;
+                        case 1:
+                            // Rare protective island surrounded by a neutral
+                            // background; useful for testing tail preservation.
+                            segment_id = (x == map_columns / 2 && y == map_rows / 2) ? 1 : 0;
+                            break;
+                        case 2:
+                            // Horizontal bands exercise repeated transitions
+                            // and deterministic overlap tie-breaking.
+                            segment_id = (uint8_t)((y / 2) & 3);
+                            break;
+                        default:
+                            GTEST_FAIL() << "unknown ROI E2E pattern: " << pattern;
+                            break;
+                        }
+                        storage->segment_map[(size_t)y * map_columns + x] = segment_id;
+                    }
+                }
+                storage->event.b64_seg_map = storage->segment_map.data();
+                RoiMapEventStorage *storage_ptr = storage.get();
+                roi_map_event_storage_.push_back(std::move(storage));
+
+                new_node->size = sizeof(SvtAv1RoiMapEvt *);
+                new_node->node_type = ROI_MAP_EVENT;
+                new_node->data = &storage_ptr->event;
+            } break;
             case RATE_CHANGE_EVENT: {
                 SvtAv1RateInfo *data =
                     (SvtAv1RateInfo *)malloc(sizeof(SvtAv1RateInfo));
@@ -426,7 +492,7 @@ static void free_private_data_list(void *node_head) {
     while (node_head) {
         EbPrivDataNode *node = (EbPrivDataNode *)node_head;
         node_head = node->next;
-        if (node->data) {
+        if (node->data && node->node_type != ROI_MAP_EVENT) {
             free(node->data);
             node->data = nullptr;
         }

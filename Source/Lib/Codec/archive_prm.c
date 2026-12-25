@@ -188,22 +188,28 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
         }
         const uint32_t ss_x = src->color_format == EB_YUV444 ? 0 : 1;
         const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
-        const size_t y_count = (size_t)src->y_stride * src->height;
-        const size_t c_height = (src->height + ss_y) >> ss_y;
-        const size_t u_count = src->u_buffer ? (size_t)src->u_stride * c_height : 0;
-        const size_t v_count = src->v_buffer ? (size_t)src->v_stride * c_height : 0;
+        const size_t padded_height = (size_t)src->height + 2u * src->border;
+        const size_t chroma_height = (padded_height + ss_y) >> ss_y;
+        const size_t y_count = (size_t)src->y_stride * padded_height;
+        const size_t u_count = src->u_buffer ? (size_t)src->u_stride * chroma_height : 0;
+        const size_t v_count = src->v_buffer ? (size_t)src->v_stride * chroma_height : 0;
         if (y_count > SIZE_MAX - u_count || y_count + u_count > SIZE_MAX - v_count) {
             return EB_ErrorInsufficientResources;
         }
 
         const size_t total = y_count + u_count + v_count;
         EB_MALLOC_ARRAY(*scratch_ptr, total);
-        view->y16 = *scratch_ptr;
-        view->u16 = src->u_buffer ? *scratch_ptr + y_count : NULL;
-        view->v16 = src->v_buffer ? *scratch_ptr + y_count + u_count : NULL;
-
-        uint16_t* packed[3] = {(uint16_t*)view->y16, (uint16_t*)view->u16, (uint16_t*)view->v16};
+        uint16_t* const y_base = *scratch_ptr;
+        uint16_t* const u_base = src->u_buffer ? y_base + y_count : NULL;
+        uint16_t* const v_base = src->v_buffer ? y_base + y_count + u_count : NULL;
+        uint16_t* packed[3] = {y_base, u_base, v_base};
         svt_aom_pack_highbd_pic(src, packed, ss_x, ss_y);
+
+        view->y16 = y_base + src->border + (size_t)src->y_stride * src->border;
+        view->u16 = u_base ? u_base + (src->border >> ss_x) +
+            (size_t)src->u_stride * (src->border >> ss_y) : NULL;
+        view->v16 = v_base ? v_base + (src->border >> ss_x) +
+            (size_t)src->v_stride * (src->border >> ss_y) : NULL;
     } else {
         view->y16 = (const uint16_t*)src->y_buffer;
         view->u16 = (const uint16_t*)src->u_buffer;

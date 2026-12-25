@@ -747,3 +747,34 @@ Status:
 - All identified initial and recode paths in this static inventory now have an ROI finalization point after their effective SB qindices are established.
 - This is not proof that every asynchronous task ordering or resize/super-resolution geometry is correct at runtime. The full build, AQ × ROI × RC integration matrix, recode tests, independent decode, and bitstream inspection remain required.
 - No runtime test result is claimed for P0.4.
+
+
+### P0.5 — ROI map API E2E coverage
+
+**Code:** draft stacked PR [#4](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/4)  
+**Branch:** `p0-5-roi-e2e-coverage`, based on P0.3; merge order is P0.2 → P0.3 → P0.5.
+
+Implemented in the E2E test harness:
+- Inject the real public `ROI_MAP_EVENT` payload, including map geometry, segment IDs, and QP deltas.
+- Retain every map and event object until encoder handle deinitialization. The API passes ROI payloads by pointer, so the test must not free or relocate them while the encoder may still read them.
+- Add a harness-only `EnableRoiMap` switch that sets the API configuration field; keep this pseudo-setting out of the CLI reproduction string.
+- Use a synthetic 640×480 source to avoid external clip downloads.
+
+Coverage added:
+1. 16×16 dense four-class ROI with low QP, AQ/TPL mode, and Variance Boost.
+2. 64×64 ROI with a rare protective island and low QP.
+3. RTC-CBR ROI with post-encode recode enabled.
+4. Capped-CRF ROI with recode.
+5. Mid-stream ROI event replacement: four active classes on frame 0, then two active classes from frame 30. This targets stale ALT_Q/ALT_LF feature flags when picture state is reused.
+
+All cases enable reconstruction plus an independent AV1 reference decoder; the E2E framework compares decoded output against the encoder reconstruction.
+
+Static validation:
+- Event node shape matches `resource_coordination_process.c::update_roi_map_event()`: ROI_MAP_EVENT, pointer-size node payload, and a live `SvtAv1RoiMapEvt`.
+- The first event is attached to input frame index 0; later ROI event payloads remain owned through full encoder teardown.
+- The test harness's private `EnableRoiMap` key is excluded from CLI reproduction strings.
+
+Still pending:
+- The E2E target has not been built or run in this environment.
+- No GitHub Actions workflow run has been returned for these draft PRs.
+- The decoder conformance checks, ASan/UBSan integration run, and full ROI × AQ × RC × recode matrix remain required before P0.5 is accepted.

@@ -23,6 +23,7 @@
 #define _SVT_AV1_E2E_FRAMEWORK_H_
 
 #include <memory>
+#include <vector>
 
 #include "E2eTestVectors.h"
 #include "FrameQueue.h"

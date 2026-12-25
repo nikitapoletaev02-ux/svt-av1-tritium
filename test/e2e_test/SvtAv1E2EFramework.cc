@@ -20,6 +20,7 @@
  ******************************************************************************/
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #include "EbSvtAv1Enc.h"
 #include "Y4mVideoSource.h"
@@ -417,7 +418,10 @@ void SvtAv1E2ETestFramework::gen_frame_event(const EncTestSetting &setting,
 
                 std::unique_ptr<RoiMapEventStorage> storage(new RoiMapEventStorage());
                 storage->event.start_picture_number = frame_count;
-                storage->event.max_seg_id = 3;
+                const int max_seg_id = params.size() >= 3 ? std::stoi(params[2]) : 3;
+                ASSERT_GE(max_seg_id, 0);
+                ASSERT_LT(max_seg_id, MAX_SEGMENTS);
+                storage->event.max_seg_id = (int8_t)max_seg_id;
                 storage->event.seg_qp[0] = 0;
                 storage->event.seg_qp[1] = -24;
                 storage->event.seg_qp[2] = -12;

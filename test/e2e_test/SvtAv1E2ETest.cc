@@ -794,6 +794,14 @@ static std::vector<TestFrameEvent> make_roi_map_events(int block_size, int patte
                                                      std::to_string(pattern)})};
 }
 
+static std::vector<TestFrameEvent> make_roi_map_refresh_events(int block_size) {
+    return {
+        std::make_tuple("RoiMapInitialFourClasses", 0, ROI_MAP_EVENT,
+                        std::vector<std::string>{std::to_string(block_size), "0", "3"}),
+        std::make_tuple("RoiMapRefreshTwoClasses", 30, ROI_MAP_EVENT,
+                        std::vector<std::string>{std::to_string(block_size), "1", "1"})};
+}
+
 static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
     std::vector<EncTestSetting> settings;
 
@@ -833,6 +841,14 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
         {"LevelOfParallelism", "2"}};
     settings.emplace_back("RoiMap16CappedCrfRecode", capped_crf_recode,
                           roi_map_test_vectors, make_roi_map_events(16, 1));
+
+    EncSetting roi_refresh = {
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
+        {"RateControlMode", "0"}, {"QP", "24"}, {"EncoderMode", "7"},
+        {"AdaptiveQuantization", "2"}, {"EnableVarianceBoost", "1"},
+        {"VarianceBoostStrength", "3"}, {"LevelOfParallelism", "2"}};
+    settings.emplace_back("RoiMap16RefreshFourToTwoClasses", roi_refresh,
+                          roi_map_test_vectors, make_roi_map_refresh_events(16));
 
     return settings;
 }

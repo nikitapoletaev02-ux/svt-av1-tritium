@@ -173,15 +173,19 @@ static void roi_map_setup_segmentation(PictureControlSet* pcs, SequenceControlSe
     segmentation_params->segmentation_update_map      = true;
     segmentation_params->segmentation_temporal_update = false;
 
-    // A per-segment qindex of 0 is lossless, which SVT-AV1 does not support, and
-    // base_q_idx + delta > 255 overflows the qindex range. Clamp the user's ROI
-    // delta so the resulting segment qindex stays in [1, MAXQ]. This keeps every
-    // block in its intended ROI segment instead of relying on the fallback walk
-    // in roi_map_apply_segmentation_based_quantization(), which would otherwise
-    // silently reassign the block to another segment's QP (or, if no segment
-    // qualifies, fall through leaving segment_id unset once asserts are compiled
-    // out in release builds). Reachable under CBR/VBR where rate control can
-    // drive base_q_idx low. Matches libaom's ROI clamp (aomedia 46eb4e460).
+    // ROI maps own ALT_Q and ALT_LF for the frame. Clear these flags first so
+    // segment IDs unused by a shorter later ROI event cannot retain stale data.
+    for (int i = 0; i < MAX_SEGMENTS; ++i) {
+        segmentation_params->feature_enabled[i][SEG_LVL_ALT_Q]     = 0;
+        segmentation_params->feature_enabled[i][SEG_LVL_ALT_LF_Y_V] = 0;
+        segmentation_params->feature_enabled[i][SEG_LVL_ALT_LF_Y_H] = 0;
+        segmentation_params->feature_enabled[i][SEG_LVL_ALT_LF_U]   = 0;
+        segmentation_params->feature_enabled[i][SEG_LVL_ALT_LF_V]   = 0;
+    }
+
+    // A per-segment qindex of 0 is lossless, which SVT-AV1 does not support.
+    // Clamp initially against the frame base here; finalize_roi_map_segmentation()
+    // applies a second, per-segment guard after all superblock AQ adjustments.
     const int base_q_idx = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
     for (int i = 0; i <= roi_map->max_seg_id; i++) {
         segmentation_params->feature_enabled[i][SEG_LVL_ALT_Q] = 1;
@@ -240,6 +244,9 @@ static void roi_map_setup_segmentation(PictureControlSet* pcs, SequenceControlSe
                 segmentation_params->feature_data[7][SEG_LVL_ALT_LF_Y_H]);
     }
 #endif
+    // Reset these derived fields because the PCS can be reused for another ROI event.
+    segmentation_params->last_active_seg_id = 0;
+    segmentation_params->seg_id_pre_skip    = 0;
     calculate_segmentation_data(segmentation_params);
 }
 
@@ -309,6 +316,11 @@ void svt_aom_finalize_roi_map_segmentation(PictureControlSet* pcs, SequenceContr
              * enabled for these IDs and therefore is not signaled.
              */
             segmentation_params->feature_data[segment][SEG_LVL_ALT_Q] = (int16_t)(1 - frame_base_qindex);
+            segmentation_params->feature_enabled[segment][SEG_LVL_ALT_Q] = 0;
+            segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_Y_V] = 0;
+            segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_Y_H] = 0;
+            segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_U]   = 0;
+            segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_V]   = 0;
         }
     }
 

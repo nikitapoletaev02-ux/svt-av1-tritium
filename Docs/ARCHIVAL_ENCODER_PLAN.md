@@ -720,14 +720,14 @@ Static finding:
 - Frame lossless bookkeeping checks `base_q_idx + ALT_Q`; without a second guard, it does not reflect a lower effective SB base.
 
 Implemented in the stacked branch:
-- Rebuild ROI segmentation after initial SB qindex generation and after both RTC-CBR and VBR/capped-CRF recode adjustments.
+- Rebuild ROI segmentation after initial SB qindex generation. On recode, rerun finalization after `mdc_init_qp_update()` and `svt_aom_init_enc_dec_segement()`, immediately before the new EncDec tasks are queued.
 - Clamp each segment only against the lowest effective base qindex among SBs where that segment occurs, while also respecting the frame base used by lossless bookkeeping. This avoids globally weakening all ROI classes because of unrelated SBs.
 - Recompute ALT_LF values after ALT_Q changes.
 - During block segment selection, compare candidates by actual ALT_Q and ignore candidates that would result in qindex zero.
 - Clear stale ROI feature flags for segment IDs not used by the current ROI event; set unused feature-data slots to a non-lossless value for frame-level bookkeeping.
 
 Validation:
-- The clamp helper passed six focused standalone C cases compiled with GCC `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`.
+- The clamp helper passed seven focused standalone C cases compiled with GCC `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`.
 - GoogleTest cases were added and registered, but have not yet been executed.
 - Full CMake, integrated encoder tests, independent decode, and ROI tests across resize/super-resolution remain pending. GitHub Actions has not returned runs for these draft PRs.
 
@@ -738,8 +738,8 @@ P0.3 is not complete until the integrated build and tests pass. The P0.3 branch 
 
 Reviewed paths:
 - Initial frame base Q is assigned in CQP/CRF (`rc_crf_cqp.c`), VBR/capped-VBR (`rc_vbr_cbr.c`), and RTC-CBR (`rc_rtc_cbr.c`). These paths converge on `rc_process.c` and `generate_sb_qindex()`; the P0.3 finalizer runs after the SB AQ/TPL/normalization stage.
-- RTC-CBR post-encode recode updates `base_q_idx` in `svt_av1_rc_recode_decision_rtc_cbr()`. The EncDec recode controller resets SB qindices and now re-finalizes ROI state before re-encoding.
-- Generic VBR/capped-CRF recode updates the frame base in `enc_dec_process.c::recode_loop_decision_maker()`, then reconstructs SB qindices, applies Variance Boost/TPL/Delta-Q normalization, and now re-finalizes ROI state.
+- RTC-CBR post-encode recode updates `base_q_idx` in `svt_av1_rc_recode_decision_rtc_cbr()`. The EncDec recode controller resets SB qindices; ROI finalization is performed after mode-decision and EncDec-segment reinitialization, immediately before re-encoding tasks are queued.
+- Generic VBR/capped-CRF recode updates the frame base in `enc_dec_process.c::recode_loop_decision_maker()`, then reconstructs SB qindices and applies Variance Boost/TPL/Delta-Q normalization. ROI finalization follows the downstream state reinitialization, just before the new EncDec tasks are queued.
 - Super-resolution recode re-enters the RC input path as `RC_INPUT_SUPERRES_RECODE`; it re-runs rate-control/SB-qindex generation and the P0.3 finalizer before MD.
 - The inspected `super_res.c` path does not itself assign a frame base Q-index. `md_config_process.c` has lossless-state transitions but no frame-base Q reassignment in the inspected path.
 

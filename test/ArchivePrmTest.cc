@@ -110,6 +110,8 @@ TEST(ArchivePrmTest, DarkGradientRaisesShadowAndEdgeRisk) {
     EXPECT_GT(map.cells[0].shadow_risk, 0);
     EXPECT_GT(map.cells[0].edge_risk, 0);
     EXPECT_LT(map.cells[0].mean_luma, 96);
+    EXPECT_EQ(map.cells[0].temporal_risk, 0);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
     destroy_map(&map);
     EB_DELETE(source);
 }
@@ -149,6 +151,19 @@ TEST(ArchivePrmTest, SplitTenBitIsAnalyzedAtNativePrecision) {
     ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
     EXPECT_GT(map.cells[0].mean_luma, 255);
     EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_LUMA_VALID, 0);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTest, PackedTenBitIsAnalyzedAtNativePrecision) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    EXPECT_EQ(source->buffer_bit_inc[0], nullptr);
+    EXPECT_GT(map.cells[0].mean_luma, 255);
     destroy_map(&map);
     EB_DELETE(source);
 }

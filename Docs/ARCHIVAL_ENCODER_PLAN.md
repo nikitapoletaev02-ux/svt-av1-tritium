@@ -778,3 +778,20 @@ Still pending:
 - The E2E target has not been built or run in this environment.
 - No GitHub Actions workflow run has been returned for these draft PRs.
 - The decoder conformance checks, ASan/UBSan integration run, and full ROI × AQ × RC × recode matrix remain required before P0.5 is accepted.
+
+
+### P0.6 — ROI DP arithmetic bound (implemented in P0.1 branch)
+
+A final arithmetic audit of the ROI histogram DP found that its prefix sums and signed cost expression assumed realistic map sizes but did not enforce that assumption for the utility API itself.
+
+Implemented:
+- Bound total histogram weight by `INT64_MAX / 510^2`, the largest conservative squared offset distance in the supported domain.
+- Reject a histogram before prefix arithmetic if adding its count would exceed the bound.
+- This keeps signed prefix sums, prefix squares, and the signed group-cost expression representable; normal ROI maps are many orders of magnitude below the bound.
+- Add a boundary test: exactly the largest safe total weight is accepted; adding one additional count is rejected.
+
+Validation:
+- A standalone C harness compiled with GCC `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined` passed the rare-offset, exact-boundary, over-limit rejection, and single-value cases.
+- The GoogleTest boundary case is registered but has not been run inside the full repository build.
+
+The fix is committed on `archive-quality-dev` and included in draft PR #1; it does not change the public API, ROI file format, or normal-map DP result.

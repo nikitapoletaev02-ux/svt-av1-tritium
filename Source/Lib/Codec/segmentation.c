@@ -94,6 +94,7 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
     const int              map_columns         = (scs->max_input_luma_width + map_block_size - 1) / map_block_size;
     const int              map_rows            = (scs->max_input_luma_height + map_block_size - 1) / map_block_size;
     uint8_t                segment_id          = MAX_SEGMENTS;
+    int16_t                segment_qp_delta    = 0;
     const int              blk_org_x           = sb_ptr->org_x + org_x;
     const int              blk_org_y           = sb_ptr->org_y + org_y;
     const int              bwidth              = block_size_wide[bsize];
@@ -104,7 +105,15 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
     const int              last_row            = MIN((blk_org_y + bheight - 1) / map_block_size, map_rows - 1);
     for (int row = first_row; row <= last_row; ++row) {
         for (int column = first_col; column <= last_col; ++column) {
-            segment_id = MIN(segment_id, roi_map->b64_seg_map[row * map_columns + column]);
+            const uint8_t candidate_segment_id = roi_map->b64_seg_map[row * map_columns + column];
+            if (candidate_segment_id >= MAX_SEGMENTS) {
+                continue;
+            }
+            const int16_t candidate_qp_delta =
+                segmentation_params->feature_data[candidate_segment_id][SEG_LVL_ALT_Q];
+            segment_id = svt_aom_roi_map_choose_more_protective_segment_id(
+                segment_id, segment_qp_delta, candidate_segment_id, candidate_qp_delta);
+            segment_qp_delta = segmentation_params->feature_data[segment_id][SEG_LVL_ALT_Q];
         }
     }
     assert(segment_id != MAX_SEGMENTS);
@@ -113,6 +122,13 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
         segment_id = 0;
     }
 
+    /*
+     * The current ROI class construction assigns higher IDs to more
+     * protective (lower ALT_Q) classes. If a stale base Q-index makes the
+     * selected class lossless, walk toward lower IDs (less protective classes)
+     * until a valid lossy segment is found. The later P0.3 work will validate
+     * this state after all SB-Q-index adjustments and recode paths.
+     */
     for (int i = segment_id; i >= 0; i--) {
         int32_t q_index = pcs->ppcs->frm_hdr.quantization_params.base_q_idx +
             segmentation_params->feature_data[i][SEG_LVL_ALT_Q];

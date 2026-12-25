@@ -826,6 +826,14 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
     settings.emplace_back("RoiMap16RtcCbrRecode", cbr_recode, roi_map_test_vectors,
                           make_roi_map_events(16, 2));
 
+    EncSetting capped_crf_recode = {
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
+        {"EncoderMode", "2"}, {"CRF", "0"}, {"MaxBitRate", "8"},
+        {"EnableTf", "0"}, {"EnableVarianceBoost", "0"},
+        {"LevelOfParallelism", "2"}};
+    settings.emplace_back("RoiMap16CappedCrfRecode", capped_crf_recode,
+                          roi_map_test_vectors, make_roi_map_events(16, 1));
+
     return settings;
 }
 

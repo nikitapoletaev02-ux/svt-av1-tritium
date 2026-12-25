@@ -29,6 +29,7 @@
 #include "resize.h"
 #include "enc_mode_config.h"
 #include "rc_process.h"
+#include "segmentation.h"
 
 #include "pack_unpack_c.h"
 #include "deblocking_filter.h"
@@ -2042,6 +2043,7 @@ static void recode_loop_decision_maker(PictureControlSet* pcs, SequenceControlSe
             for (int sb_addr = 0; sb_addr < pcs->sb_total_count; ++sb_addr) {
                 pcs->sb_ptr_array[sb_addr]->qindex = frm_hdr->quantization_params.base_q_idx;
             }
+            svt_aom_finalize_roi_map_segmentation(pcs, scs);
             *do_recode = true;
         }
         return;
@@ -2110,6 +2112,7 @@ static void recode_loop_decision_maker(PictureControlSet* pcs, SequenceControlSe
             // adjust delta q res and normalize superblock delta q values to reduce signaling overhead
             svt_av1_normalize_sb_delta_q(pcs);
         }
+        svt_aom_finalize_roi_map_segmentation(pcs, scs);
     } else {
         ppcs->loop_count = 0;
     }

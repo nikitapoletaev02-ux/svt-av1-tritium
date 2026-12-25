@@ -901,6 +901,7 @@ EbErrorType svt_aom_rate_control_kernel_iter(void* context) {
         }
 
         generate_sb_qindex(pcs);
+        svt_aom_finalize_roi_map_segmentation(pcs, scs);
 
         // Get Empty Rate Control Results Buffer
         EbObjectWrapper* rc_results_wrapper;

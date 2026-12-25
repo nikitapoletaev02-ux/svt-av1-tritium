@@ -71,6 +71,7 @@ set(arch_neutral_files
     GlobalMotionUtilTest.cc
     IntraBcUtilTest.cc
     ResizeTest.cc
+    RoiMapQuantizerTest.cc
     RoiMapSegmentSelectionTest.cc
     TestEnv.c
     TxfmCommon.h

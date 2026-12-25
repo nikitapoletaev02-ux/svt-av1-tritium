@@ -93,6 +93,10 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
     const int              map_block_size      = scs->static_config.roi_map_block_size;
     const int              map_columns         = (scs->max_input_luma_width + map_block_size - 1) / map_block_size;
     const int              map_rows            = (scs->max_input_luma_height + map_block_size - 1) / map_block_size;
+    const int              frame_base_qindex   = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+    const int              effective_base_qindex = pcs->ppcs->frm_hdr.delta_q_params.delta_q_present
+        ? sb_ptr->qindex
+        : frame_base_qindex;
     uint8_t                segment_id          = MAX_SEGMENTS;
     int16_t                segment_qp_delta    = 0;
     const int              blk_org_x           = sb_ptr->org_x + org_x;
@@ -106,11 +110,22 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
     for (int row = first_row; row <= last_row; ++row) {
         for (int column = first_col; column <= last_col; ++column) {
             const uint8_t candidate_segment_id = roi_map->b64_seg_map[row * map_columns + column];
-            if (candidate_segment_id >= MAX_SEGMENTS) {
+            if (candidate_segment_id >= MAX_SEGMENTS || candidate_segment_id > roi_map->max_seg_id) {
                 continue;
             }
             const int16_t candidate_qp_delta =
                 segmentation_params->feature_data[candidate_segment_id][SEG_LVL_ALT_Q];
+            const int candidate_qindex = effective_base_qindex + candidate_qp_delta;
+
+            /*
+             * The final ROI setup pass clamps every mapped segment against the
+             * minimum effective Q-index of the SBs that contain it. Keep this
+             * check local as a defensive guard: never select a segment that
+             * would turn a lossy block into qindex zero.
+             */
+            if (candidate_qindex <= 0) {
+                continue;
+            }
             segment_id = svt_aom_roi_map_choose_more_protective_segment_id(
                 segment_id, segment_qp_delta, candidate_segment_id, candidate_qp_delta);
             segment_qp_delta = segmentation_params->feature_data[segment_id][SEG_LVL_ALT_Q];
@@ -118,29 +133,11 @@ static void roi_map_apply_segmentation_based_quantization(PictureControlSet* pcs
     }
     assert(segment_id != MAX_SEGMENTS);
     if (segment_id == MAX_SEGMENTS) {
-        // No intersection with any segment, assign to segment 0
+        // The final setup pass guarantees every mapped segment is valid. Keep a
+        // deterministic fallback for release builds if an invalid map slips in.
         segment_id = 0;
     }
-
-    /*
-     * The current ROI class construction assigns higher IDs to more
-     * protective (lower ALT_Q) classes. If a stale base Q-index makes the
-     * selected class lossless, walk toward lower IDs (less protective classes)
-     * until a valid lossy segment is found. The later P0.3 work will validate
-     * this state after all SB-Q-index adjustments and recode paths.
-     */
-    for (int i = segment_id; i >= 0; i--) {
-        int32_t q_index = pcs->ppcs->frm_hdr.quantization_params.base_q_idx +
-            segmentation_params->feature_data[i][SEG_LVL_ALT_Q];
-        // Avoid lossless since SVT-AV1 doesn't support it.
-        if (q_index > 0) {
-            blk_ptr->segment_id = i;
-            break;
-        }
-    }
-    assert(pcs->ppcs->frm_hdr.quantization_params.base_q_idx +
-               segmentation_params->feature_data[blk_ptr->segment_id][SEG_LVL_ALT_Q] >
-           0);
+    blk_ptr->segment_id = segment_id;
 }
 
 void svt_aom_apply_segmentation_based_quantization(PictureControlSet* pcs, SuperBlock* sb_ptr, BlkStruct* blk_ptr,
@@ -243,6 +240,106 @@ static void roi_map_setup_segmentation(PictureControlSet* pcs, SequenceControlSe
                 segmentation_params->feature_data[7][SEG_LVL_ALT_LF_Y_H]);
     }
 #endif
+    calculate_segmentation_data(segmentation_params);
+}
+
+/*
+ * Rebuild ROI segmentation after rate control has finalized the superblock
+ * qindices. ALT_Q is a frame-level segment delta, while delta-Q can make the
+ * effective base qindex vary per superblock. Clamp each segment against the
+ * lowest base qindex of the superblocks where that segment actually occurs.
+ *
+ * This avoids qindex zero in a lossy frame without globally weakening every
+ * ROI class because of an unrelated low-q superblock elsewhere in the frame.
+ */
+void svt_aom_finalize_roi_map_segmentation(PictureControlSet* pcs, SequenceControlSet* scs) {
+    if (pcs->ppcs->roi_map_evt == NULL) {
+        return;
+    }
+
+    roi_map_setup_segmentation(pcs, scs);
+
+    SvtAv1RoiMapEvt*    roi_map             = pcs->ppcs->roi_map_evt;
+    SegmentationParams* segmentation_params = &pcs->ppcs->frm_hdr.segmentation_params;
+    const int           frame_base_qindex   = pcs->ppcs->frm_hdr.quantization_params.base_q_idx;
+    const int           map_block_size      = scs->static_config.roi_map_block_size;
+    if (map_block_size <= 0 || scs->sb_size == 0 || roi_map->max_seg_id < 0) {
+        return;
+    }
+
+    const int map_columns = (scs->max_input_luma_width + map_block_size - 1) / map_block_size;
+    const int map_rows    = (scs->max_input_luma_height + map_block_size - 1) / map_block_size;
+    int       min_base_qindex[MAX_SEGMENTS];
+    for (int segment = 0; segment < MAX_SEGMENTS; ++segment) {
+        min_base_qindex[segment] = MAXQ + 1;
+    }
+
+    const bool delta_q_present = pcs->ppcs->frm_hdr.delta_q_params.delta_q_present;
+    for (uint32_t sb_index = 0; sb_index < pcs->sb_total_count; ++sb_index) {
+        const SuperBlock* sb_ptr = pcs->sb_ptr_array[sb_index];
+        const int          effective_base_qindex = delta_q_present ? sb_ptr->qindex : frame_base_qindex;
+        const int          first_col = (int)sb_ptr->org_x / map_block_size;
+        const int          first_row = (int)sb_ptr->org_y / map_block_size;
+        const int          last_col  = MIN(((int)sb_ptr->org_x + scs->sb_size - 1) / map_block_size, map_columns - 1);
+        const int          last_row  = MIN(((int)sb_ptr->org_y + scs->sb_size - 1) / map_block_size, map_rows - 1);
+
+        for (int row = first_row; row <= last_row; ++row) {
+            for (int column = first_col; column <= last_col; ++column) {
+                const uint8_t segment_id = roi_map->b64_seg_map[row * map_columns + column];
+                if (segment_id >= MAX_SEGMENTS || segment_id > roi_map->max_seg_id) {
+                    continue;
+                }
+                min_base_qindex[segment_id] = MIN(min_base_qindex[segment_id], effective_base_qindex);
+            }
+        }
+    }
+
+    for (int segment = 0; segment < MAX_SEGMENTS; ++segment) {
+        if (segment <= roi_map->max_seg_id && min_base_qindex[segment] <= MAXQ) {
+            const int min_effective_base_qindex = MIN(frame_base_qindex, min_base_qindex[segment]);
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_Q] =
+                svt_aom_roi_map_clamp_qp_delta(
+                    segmentation_params->feature_data[segment][SEG_LVL_ALT_Q],
+                    min_effective_base_qindex);
+        } else {
+            /*
+             * md_config_process derives the frame lossless flag for all eight
+             * segment slots, including unused IDs. Keep unused slots safely
+             * lossy even when the frame base qindex is zero; ALT_Q is not
+             * enabled for these IDs and therefore is not signaled.
+             */
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_Q] = (int16_t)(1 - frame_base_qindex);
+        }
+    }
+
+    // ALT_LF deltas depend on the final ALT_Q values. Recompute them after the
+    // qindex guard rather than retaining values derived from the pre-AQ deltas.
+    int32_t base_filter_level[FRAME_LF_COUNT];
+    svt_av1_pick_filter_level_by_q(pcs, (uint8_t)frame_base_qindex, base_filter_level);
+    for (int segment = 0; segment <= roi_map->max_seg_id; ++segment) {
+        const uint8_t segment_qindex = (uint8_t)CLIP3(
+            1, MAXQ, frame_base_qindex + segmentation_params->feature_data[segment][SEG_LVL_ALT_Q]);
+        int32_t segment_filter_level[FRAME_LF_COUNT];
+        svt_av1_pick_filter_level_by_q(pcs, segment_qindex, segment_filter_level);
+
+        if (segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_Y_V]) {
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_LF_Y_V] =
+                segment_filter_level[0] - base_filter_level[0];
+        }
+        if (segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_Y_H]) {
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_LF_Y_H] =
+                segment_filter_level[1] - base_filter_level[1];
+        }
+        if (segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_U]) {
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_LF_U] =
+                segment_filter_level[2] - base_filter_level[2];
+        }
+        if (segmentation_params->feature_enabled[segment][SEG_LVL_ALT_LF_V]) {
+            segmentation_params->feature_data[segment][SEG_LVL_ALT_LF_V] =
+                segment_filter_level[3] - base_filter_level[3];
+        }
+    }
+
     calculate_segmentation_data(segmentation_params);
 }
 

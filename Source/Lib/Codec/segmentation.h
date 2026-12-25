@@ -46,10 +46,22 @@ static INLINE uint8_t svt_aom_roi_map_choose_more_protective_segment_id(
     return current_segment_id < candidate_segment_id ? current_segment_id : candidate_segment_id;
 }
 
+/*
+ * Keep an ROI QP delta from producing qindex zero in any superblock that
+ * contains this segment. min_base_qindex includes the frame base qindex as
+ * well as the minimum effective superblock qindex for this segment.
+ */
+static INLINE int16_t svt_aom_roi_map_clamp_qp_delta(int16_t qp_delta, int min_base_qindex) {
+    const int min_qp_delta = 1 - min_base_qindex;
+    return qp_delta < min_qp_delta ? (int16_t)min_qp_delta : qp_delta;
+}
+
 void svt_aom_apply_segmentation_based_quantization(PictureControlSet* pcs, SuperBlock* sb_ptr, BlkStruct* blk_ptr,
                                                    const BlockSize bsize, const int org_x, const int org_y);
 
 void svt_aom_setup_segmentation(PictureControlSet* pcs, SequenceControlSet* scs);
+
+void svt_aom_finalize_roi_map_segmentation(PictureControlSet* pcs, SequenceControlSet* scs);
 
 void find_segment_qps(SegmentationParams* segmentation_params, PictureControlSet* pcs);
 

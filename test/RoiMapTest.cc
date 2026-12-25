@@ -139,16 +139,24 @@ TEST(RoiMapCompressionTest, RejectsAnEmptyHistogram) {
         &segment_count));
 }
 
-TEST(RoiMapCompressionTest, RejectsWeightsThatCouldOverflowCostArithmetic) {
+TEST(RoiMapCompressionTest, BoundsWeightsBeforeSignedCostArithmeticCanOverflow) {
     if (sizeof(size_t) >= sizeof(uint64_t)) {
+        constexpr uint64_t kMaxSafeWeight =
+            static_cast<uint64_t>(INT64_MAX) / 260100;
         Histogram histogram = {};
-        histogram[255 + kOffsetBias] =
-            static_cast<size_t>(static_cast<uint64_t>(INT64_MAX) / 260100 + 1);
+        histogram[255 + kOffsetBias] = static_cast<size_t>(kMaxSafeWeight);
 
         SegmentQps segment_qp = {};
         SegmentMap offset_to_segment = {};
         uint8_t segment_count = 0;
 
+        ASSERT_TRUE(svt_av1_roi_map_compress_histogram(
+            histogram.data(), segment_qp.data(), offset_to_segment.data(),
+            &segment_count));
+        EXPECT_EQ(segment_count, 1);
+
+        // Adding a single map cell crosses the safe arithmetic bound.
+        histogram[-255 + kOffsetBias] = 1;
         EXPECT_FALSE(svt_av1_roi_map_compress_histogram(
             histogram.data(), segment_qp.data(), offset_to_segment.data(),
             &segment_count));

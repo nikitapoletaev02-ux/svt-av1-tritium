@@ -666,7 +666,7 @@ The project is not complete merely because it produces smaller files, scores hig
 ### P0.1 — ROI rare-offset grouping
 
 **Code:** draft PR [#1](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/1)  
-**Branch head:** `4b78183287742eb347126bb2b8a5b991f78db73d`
+**Branch:** `archive-quality-dev`
 
 Implemented:
 - Extracted histogram compression into `Source/App/roi_map_utils.c` and `.h`.
@@ -686,3 +686,24 @@ Not included in P0.1:
 - ROI effective-Q-index invariants after Variance Boost, TPL, delta-Q and recode remain P0.3/P0.4.
 
 P0.1 must not be marked complete until the integrated build/tests pass and the PR has been reviewed.
+
+### P0.2 — ROI overlap priority (independent review)
+
+**Code:** draft PR [#2](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/2)  
+**Branch:** `p0-2-roi-overlap-priority` (based directly on `main`; not included in PR #1)
+
+Implemented:
+- Added a small inline selection helper that compares the effective `ALT_Q` deltas rather than assuming segment-ID ordering.
+- Changed the ROI block mapping loop to select the most protective delta among every ROI cell overlapped by the coding block.
+- Invalid segment IDs are ignored defensively; equal deltas use a deterministic tie-break.
+- Added dedicated unit tests for reversed ID/delta relationships, ties, and sentinel handling.
+
+Validation:
+- The exact helper logic compiled locally with GCC, strict warnings, and AddressSanitizer/UBSan; seven focused assertions passed.
+- Full Tritium build, GoogleTest, and E2E remain pending. GitHub Actions has not yet returned a workflow run for PR #2.
+
+Limitations:
+- A coding block still receives one segment ID. This change does not force partition splits at ROI boundaries.
+- The less-protective fallback currently walks lower IDs because the current ROI class construction orders IDs in reverse QP-offset order. P0.3 must revisit this if the segment representation changes.
+- Effective Q-index consistency after all rate-control and recode adjustments remains P0.3/P0.4.
+

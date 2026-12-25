@@ -29,6 +29,7 @@
 #include "resize.h"
 #include "enc_mode_config.h"
 #include "rc_process.h"
+#include "segmentation.h"
 
 #include "pack_unpack_c.h"
 #include "deblocking_filter.h"
@@ -2811,6 +2812,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
             mdc_init_qp_update(pcs);
             // init segment for re-encode frame
             svt_aom_init_enc_dec_segement(pcs->ppcs);
+            svt_aom_finalize_roi_map_segmentation(pcs, scs);
 
             // post tile based encdec task
             EbObjectWrapper* enc_dec_re_encode_tasks_wrapper;
@@ -3244,6 +3246,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
                 mdc_init_qp_update(pcs);
                 // init segment for re-encode frame
                 svt_aom_init_enc_dec_segement(pcs->ppcs);
+                svt_aom_finalize_roi_map_segmentation(pcs, scs);
                 EbObjectWrapper* enc_dec_re_encode_tasks_wrapper;
                 uint16_t         tg_count = pcs->ppcs->tile_group_cols * pcs->ppcs->tile_group_rows;
                 for (uint16_t tile_group_idx = 0; tile_group_idx < tg_count; tile_group_idx++) {

@@ -210,6 +210,7 @@ class SvtAv1E2ETestFramework : public ::testing::TestWithParam<EncTestSetting> {
     int insert_blank_interval; /**< interval of inserting blank frame in
                                   source*/
     bool enable_roi_map_test_; /**< enable ROI map injection in E2E tests */
+    bool enable_archive_quality_test_; /**< enable immutable source snapshot in E2E tests */
     std::vector<std::unique_ptr<RoiMapEventStorage>> roi_map_event_storage_; /**< keep ROI payloads alive until encoder deinit */
 };
 

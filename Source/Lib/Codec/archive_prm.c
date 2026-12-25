@@ -24,7 +24,6 @@ typedef struct ArchivePrmFrameView {
     uint32_t        u_stride;
     uint32_t        v_stride;
     uint8_t         bit_depth;
-    bool            high_bit_depth;
 } ArchivePrmFrameView;
 
 static uint16_t archive_prm_load(const uint8_t* p8, const uint16_t* p16,
@@ -48,11 +47,6 @@ static uint32_t archive_prm_variance(const uint64_t sum, const uint64_t sum_sq, 
     const uint64_t mean_sq = sum_sq / count;
     const uint64_t variance = mean_sq > mean * mean ? mean_sq - mean * mean : 0;
     return variance > UINT32_MAX ? UINT32_MAX : (uint32_t)variance;
-}
-
-static uint8_t archive_prm_normalize_activity(uint64_t activity, uint32_t scale, uint32_t multiplier) {
-    const uint64_t normalized = (activity * multiplier + scale / 2) / scale;
-    return archive_prm_clamp_risk(normalized);
 }
 
 static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
@@ -178,7 +172,6 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->u_stride = src->u_stride;
     view->v_stride = src->v_stride;
     view->bit_depth = (uint8_t)src->bit_depth;
-    view->high_bit_depth = src->bit_depth > EB_EIGHT_BIT;
 
     if (!view->high_bit_depth) {
         view->y8 = src->y_buffer;

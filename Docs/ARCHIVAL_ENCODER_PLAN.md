@@ -795,3 +795,32 @@ Validation:
 - The GoogleTest boundary case is registered but has not been run inside the full repository build.
 
 The fix is committed on `archive-quality-dev` and included in draft PR #1; it does not change the public API, ROI file format, or normal-map DP result.
+
+
+### P1.0 — Immutable source snapshot foundation
+
+**Code:** draft stacked PR [#5](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/5)  
+**Branch:** `p1-0-immutable-source-snapshot`, based on P0.5; merge order P0.2 → P0.3 → P0.5 → P1.0.
+
+Static investigation confirmed in-place preprocessing paths:
+- Film-grain denoise can write the denoised output into the same source descriptor buffers.
+- VMAF unsharp preprocessing writes sharpened luma back into the source plane.
+- Motion-compensated denoising writes the filtered picture back into `enhanced_pic`.
+- Temporal filtering replaces the center picture with filtered pixels. The existing `saved_src_pic` is allocated only for selected metric/chroma-grid/super-resolution cases and is not a universal source snapshot.
+
+Implemented:
+- Added an opt-in `archive_quality` API/configuration flag, default off.
+- Added per-PCS `archive_source_pic`, with allocation/reuse and cleanup tied to PictureParentControlSet lifetime.
+- Snapshot is taken at the start of Picture Analysis before MCD arrival, VMAF, film-grain denoise, and other in-place preprocessing.
+- Copy preserves native sample representation for all enabled Y/U/V planes, including high-bit-depth split bit-increment planes.
+- Added unit tests for 8-bit, split 10-bit, and refreshing/reusing snapshot storage.
+- Added an ROI E2E case that enables archival snapshot mode with independent decoding/reconstruction enabled.
+
+Important memory limitation:
+- The snapshot belongs to each pooled PCS object and remains allocated while that object is reused. In the worst case, added memory can approach one input-sized frame buffer per object in the configured PCS pool, not just one per currently in-flight picture.
+- This can be substantial at 4K/8K and is why the option is default-off. A bounded snapshot pool/release point should be evaluated before making archival mode a routine production default.
+
+Validation:
+- Static ownership and call-order review completed.
+- Unit tests are registered but not executed; full C/C++ build, ASan/UBSan integration, E2E, and high-resolution memory profiling remain pending.
+- The immutable snapshot is a data foundation only; PRM consumers and post-decode guard are future work.

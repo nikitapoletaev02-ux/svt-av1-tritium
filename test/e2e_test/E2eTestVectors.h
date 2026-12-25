@@ -23,6 +23,7 @@
 #define _E2E_TEST_VECTOR_
 
 #include <map>
+#include <vector>
 #include "VideoSource.h"
 #include "definitions.h"
 #include "ConfigEncoder.h"
@@ -116,6 +117,13 @@ const std::vector<TestVideoVector> dummy_444_test_vectors = {
 const std::vector<TestVideoVector> segment_test_vectors = {
     std::make_tuple("niklas_1280_720_30.y4m", Y4M_VIDEO_FILE, IMG_FMT_420, 1280,
                     720, 8, 0, 0, 0),
+};
+
+// Self-contained synthetic input for ROI event E2E tests; no external clip
+// download is required.
+const std::vector<TestVideoVector> roi_map_test_vectors = {
+    std::make_tuple("roi_dummy_640x480_8", DUMMY_SOURCE, IMG_FMT_420, 640, 480,
+                    8, 0, 0, 0, 60),
 };
 
 typedef std::tuple<std::string,              /**< event name */
@@ -214,6 +222,11 @@ typedef struct EncTestSetting {
     std::string get_setting_cli() const {
         std::string str;
         for (auto x : setting) {
+            // EnableRoiMap is a test-harness switch that sets the public
+            // configuration field and injects an ROI_MAP_EVENT. It is not an
+            // SvtAv1EncApp CLI token.
+            if (x.first == "EnableRoiMap")
+                continue;
             append_token(str, x.first.c_str());
             str += x.second;
         }

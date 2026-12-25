@@ -22,6 +22,9 @@
 #ifndef _SVT_AV1_E2E_FRAMEWORK_H_
 #define _SVT_AV1_E2E_FRAMEWORK_H_
 
+#include <memory>
+#include <vector>
+
 #include "E2eTestVectors.h"
 #include "FrameQueue.h"
 #include "PerformanceCollect.h"
@@ -84,6 +87,11 @@ class SvtAv1E2ETestFramework : public ::testing::TestWithParam<EncTestSetting> {
     };
 
   protected:
+    struct RoiMapEventStorage {
+        SvtAv1RoiMapEvt event{};
+        std::vector<uint8_t> segment_map;
+    };
+
     SvtAv1E2ETestFramework();
     virtual ~SvtAv1E2ETestFramework();
 
@@ -201,6 +209,8 @@ class SvtAv1E2ETestFramework : public ::testing::TestWithParam<EncTestSetting> {
         enc_config_; /**< handle of encoder configuration data structure */
     int insert_blank_interval; /**< interval of inserting blank frame in
                                   source*/
+    bool enable_roi_map_test_; /**< enable ROI map injection in E2E tests */
+    std::vector<std::unique_ptr<RoiMapEventStorage>> roi_map_event_storage_; /**< keep ROI payloads alive until encoder deinit */
 };
 
 }  // namespace svt_av1_e2e_test

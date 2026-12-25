@@ -13,10 +13,19 @@
 
 static bool archive_snapshot_layout_matches(const EbPictureBufferDesc* src,
                                             const EbPictureBufferDesc* dst) {
-    return dst && dst->max_width == src->width && dst->max_height == src->height &&
-        dst->bit_depth == src->bit_depth && dst->color_format == src->color_format &&
-        dst->buffer_enable_mask == src->buffer_enable_mask &&
-        ((dst->buffer_bit_inc[0] != NULL) == (src->buffer_bit_inc[0] != NULL));
+    if (!dst || dst->max_width != src->width || dst->max_height != src->height ||
+        dst->bit_depth != src->bit_depth || dst->color_format != src->color_format ||
+        dst->buffer_enable_mask != src->buffer_enable_mask) {
+        return false;
+    }
+
+    for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
+        if ((dst->buffer[plane] != NULL) != (src->buffer[plane] != NULL) ||
+            (dst->buffer_bit_inc[plane] != NULL) != (src->buffer_bit_inc[plane] != NULL)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 EbErrorType svt_av1_archive_source_snapshot(const EbPictureBufferDesc* src,

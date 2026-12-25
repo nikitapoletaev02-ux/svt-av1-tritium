@@ -128,6 +128,24 @@ TEST(ArchiveSourceSnapshotTest, CopiesBaseAndBitIncrementPlanesAtTenBit) {
     EB_DELETE(snapshot);
 }
 
+
+TEST(ArchiveSourceSnapshotTest, CopiesPackedTenBitPlanes) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_picture(source);
+
+    EbPictureBufferDesc* snapshot = nullptr;
+    ASSERT_EQ(svt_av1_archive_source_snapshot(source, &snapshot), EB_ErrorNone);
+    ASSERT_NE(snapshot, nullptr);
+    EXPECT_EQ(source->buffer_bit_inc[0], nullptr);
+    EXPECT_NE(snapshot, source);
+    expect_picture_equal(source, snapshot);
+
+    EB_DELETE(source);
+    EB_DELETE(snapshot);
+}
+
 TEST(ArchiveSourceSnapshotTest, RefreshesExistingStorageWithoutAliasingSource) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

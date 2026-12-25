@@ -4862,6 +4862,10 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_fast       = config_struct->mc_denoise_fast;
     scs->static_config.mc_denoise_mem_limit  = config_struct->mc_denoise_mem_limit;
     scs->static_config.archive_quality       = config_struct->archive_quality;
+    if (scs->static_config.archive_quality) {
+        SVT_WARN("--archive-quality retains a native-depth source snapshot per PictureParentControlSet pool object. "
+                 "Memory use can increase substantially at high resolutions and parallelism.\n");
+    }
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(
             "Both mc-denoise and film-grain denoising are enabled. The motion-compensated denoiser runs first, and "

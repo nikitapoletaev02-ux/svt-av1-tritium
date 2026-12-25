@@ -732,3 +732,18 @@ Validation:
 - Full CMake, integrated encoder tests, independent decode, and ROI tests across resize/super-resolution remain pending. GitHub Actions has not returned runs for these draft PRs.
 
 P0.3 is not complete until the integrated build and tests pass. The P0.3 branch is intentionally stacked on P0.2; merge/rebase order must be preserved.
+
+
+### P0.4 — Recode and base-Q state audit (static inventory)
+
+Reviewed paths:
+- Initial frame base Q is assigned in CQP/CRF (`rc_crf_cqp.c`), VBR/capped-VBR (`rc_vbr_cbr.c`), and RTC-CBR (`rc_rtc_cbr.c`). These paths converge on `rc_process.c` and `generate_sb_qindex()`; the P0.3 finalizer runs after the SB AQ/TPL/normalization stage.
+- RTC-CBR post-encode recode updates `base_q_idx` in `svt_av1_rc_recode_decision_rtc_cbr()`. The EncDec recode controller resets SB qindices and now re-finalizes ROI state before re-encoding.
+- Generic VBR/capped-CRF recode updates the frame base in `enc_dec_process.c::recode_loop_decision_maker()`, then reconstructs SB qindices, applies Variance Boost/TPL/Delta-Q normalization, and now re-finalizes ROI state.
+- Super-resolution recode re-enters the RC input path as `RC_INPUT_SUPERRES_RECODE`; it re-runs rate-control/SB-qindex generation and the P0.3 finalizer before MD.
+- The inspected `super_res.c` path does not itself assign a frame base Q-index. `md_config_process.c` has lossless-state transitions but no frame-base Q reassignment in the inspected path.
+
+Status:
+- All identified initial and recode paths in this static inventory now have an ROI finalization point after their effective SB qindices are established.
+- This is not proof that every asynchronous task ordering or resize/super-resolution geometry is correct at runtime. The full build, AQ × ROI × RC integration matrix, recode tests, independent decode, and bitstream inspection remain required.
+- No runtime test result is claimed for P0.4.

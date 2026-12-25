@@ -704,6 +704,31 @@ Validation:
 
 Limitations:
 - A coding block still receives one segment ID. This change does not force partition splits at ROI boundaries.
-- The less-protective fallback currently walks lower IDs because the current ROI class construction orders IDs in reverse QP-offset order. P0.3 must revisit this if the segment representation changes.
-- Effective Q-index consistency after all rate-control and recode adjustments remains P0.3/P0.4.
+- At P0.2 alone, the historical fallback still walked lower IDs. The stacked P0.3 change replaces that with selection among overlapping, actually-valid segment candidates using the effective SB/frame base qindex plus ALT_Q.
+- Effective Q-index consistency after all rate-control and recode adjustments is addressed by P0.3 below; integrated runtime verification is still pending.
 
+
+### P0.3 — ROI effective Q-index guard after AQ and recode
+
+**Code:** draft stacked PR [#3](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/3)  
+**Branch:** `p0-3-roi-qindex-guard`, based on the P0.2 branch `p0-2-roi-overlap-priority`
+
+Static finding:
+- The ROI ALT_Q clamp was initially relative to frame `base_q_idx`.
+- The actual block quantizer uses the SB qindex when `delta_q_present` is active, then adds the segment ALT_Q.
+- Variance Boost, TPL and delta-Q normalization can change SB qindices after the first ROI clamp. Recode can also change the frame base and regenerate SB qindices.
+- Frame lossless bookkeeping checks `base_q_idx + ALT_Q`; without a second guard, it does not reflect a lower effective SB base.
+
+Implemented in the stacked branch:
+- Rebuild ROI segmentation after initial SB qindex generation and after both RTC-CBR and VBR/capped-CRF recode adjustments.
+- Clamp each segment only against the lowest effective base qindex among SBs where that segment occurs, while also respecting the frame base used by lossless bookkeeping. This avoids globally weakening all ROI classes because of unrelated SBs.
+- Recompute ALT_LF values after ALT_Q changes.
+- During block segment selection, compare candidates by actual ALT_Q and ignore candidates that would result in qindex zero.
+- Clear stale ROI feature flags for segment IDs not used by the current ROI event; set unused feature-data slots to a non-lossless value for frame-level bookkeeping.
+
+Validation:
+- The clamp helper passed six focused standalone C cases compiled with GCC `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`.
+- GoogleTest cases were added and registered, but have not yet been executed.
+- Full CMake, integrated encoder tests, independent decode, and ROI tests across resize/super-resolution remain pending. GitHub Actions has not returned runs for these draft PRs.
+
+P0.3 is not complete until the integrated build and tests pass. The P0.3 branch is intentionally stacked on P0.2; merge/rebase order must be preserved.

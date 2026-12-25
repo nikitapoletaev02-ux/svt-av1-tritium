@@ -113,7 +113,8 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     cell->shadow_risk = (uint8_t)(shadow_darkness * shadow_structure / 255);
     cell->confidence = (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
-        SVT_AV1_ARCHIVE_PRM_EDGE_VALID | SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID;
+        SVT_AV1_ARCHIVE_PRM_EDGE_VALID | SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID |
+        SVT_AV1_ARCHIVE_PRM_SHADOW_VALID;
 }
 
 static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
@@ -230,6 +231,86 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     return EB_ErrorNone;
 }
 
+static uint8_t archive_prm_percentile(const uint32_t histogram[256], uint32_t count,
+                                         uint32_t numerator, uint32_t denominator) {
+    if (!count) {
+        return 0;
+    }
+
+    uint64_t rank = ((uint64_t)count * numerator + denominator - 1) / denominator;
+    if (rank == 0) {
+        rank = 1;
+    }
+
+    uint64_t cumulative = 0;
+    for (uint32_t value = 0; value < 256; ++value) {
+        cumulative += histogram[value];
+        if (cumulative >= rank) {
+            return (uint8_t)value;
+        }
+    }
+    return 255;
+}
+
+void svt_av1_archive_prm_summarize(const SvtAv1ArchivePrmMap* risk_map,
+                                  SvtAv1ArchivePrmSummary* summary) {
+    if (!summary) {
+        return;
+    }
+    memset(summary, 0, sizeof(*summary));
+    if (!risk_map || !risk_map->cells || !risk_map->cell_count) {
+        return;
+    }
+
+    uint32_t histogram[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT][256] = {{0}};
+    uint64_t sum[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT] = {0};
+    uint32_t count[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT] = {0};
+
+    for (uint32_t cell_index = 0; cell_index < risk_map->cell_count; ++cell_index) {
+        const SvtAv1ArchivePrmCell* cell = &risk_map->cells[cell_index];
+        const uint8_t risks[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT] = {
+            cell->shadow_risk, cell->texture_risk, cell->edge_risk,
+            cell->chroma_risk, cell->temporal_risk
+        };
+        const uint8_t flags[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT] = {
+            SVT_AV1_ARCHIVE_PRM_SHADOW_VALID, SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID,
+            SVT_AV1_ARCHIVE_PRM_EDGE_VALID, SVT_AV1_ARCHIVE_PRM_CHROMA_VALID,
+            SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID
+        };
+
+        for (uint32_t axis = 0; axis < SVT_AV1_ARCHIVE_PRM_AXIS_COUNT; ++axis) {
+            if (!(cell->valid_features & flags[axis])) {
+                continue;
+            }
+            ++histogram[axis][risks[axis]];
+            ++count[axis];
+            sum[axis] += risks[axis];
+        }
+    }
+
+    for (uint32_t axis = 0; axis < SVT_AV1_ARCHIVE_PRM_AXIS_COUNT; ++axis) {
+        SvtAv1ArchivePrmAxisSummary* axis_summary = &summary->axis[axis];
+        if (!count[axis]) {
+            continue;
+        }
+
+        summary->valid_axes |= (uint8_t)(1u << axis);
+        axis_summary->valid_cell_count = count[axis];
+        axis_summary->mean_risk = (uint8_t)(sum[axis] / count[axis]);
+        axis_summary->p95 = archive_prm_percentile(histogram[axis], count[axis], 95, 100);
+        axis_summary->p99 = archive_prm_percentile(histogram[axis], count[axis], 99, 100);
+        axis_summary->p999 = archive_prm_percentile(histogram[axis], count[axis], 999, 1000);
+        axis_summary->max_risk = archive_prm_percentile(histogram[axis], count[axis], 100, 100);
+        axis_summary->max_value_count = histogram[axis][axis_summary->max_risk];
+
+        uint64_t above_p99 = 0;
+        for (uint32_t value = (uint32_t)axis_summary->p99 + 1; value < 256; ++value) {
+            above_p99 += histogram[axis][value];
+        }
+        axis_summary->tail_count_above_p99 = above_p99 > UINT32_MAX ? UINT32_MAX : (uint32_t)above_p99;
+    }
+}
+
 void svt_av1_archive_prm_deinit(SvtAv1ArchivePrmMap* risk_map) {
     if (!risk_map) {
         return;
@@ -244,6 +325,7 @@ EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
         source->bit_depth < EB_EIGHT_BIT || source->bit_depth > EB_SIXTEEN_BIT) {
         return EB_ErrorBadParameter;
     }
+    memset(&risk_map->summary, 0, sizeof(risk_map->summary));
 
     const uint32_t columns = (source->width + SVT_AV1_ARCHIVE_PRM_CELL_SIZE - 1) /
         SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
@@ -286,6 +368,7 @@ EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
     risk_map->cell_size = SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
     risk_map->columns = (uint16_t)columns;
     risk_map->rows = (uint16_t)rows;
+    svt_av1_archive_prm_summarize(risk_map, &risk_map->summary);
     if (scratch) {
         EB_FREE_ARRAY(scratch);
     }

@@ -24,7 +24,8 @@ enum SvtAv1ArchivePrmFeatureFlags {
     SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID = 1u << 2,
     SVT_AV1_ARCHIVE_PRM_CHROMA_VALID  = 1u << 3,
     /* Temporal risk is intentionally not marked valid by a single-frame pass. */
-    SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID = 1u << 4
+    SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID = 1u << 4,
+    SVT_AV1_ARCHIVE_PRM_SHADOW_VALID   = 1u << 5
 };
 
 /*
@@ -49,6 +50,38 @@ typedef struct SvtAv1ArchivePrmCell {
     uint8_t  reserved2;
 } SvtAv1ArchivePrmCell;
 
+typedef enum SvtAv1ArchivePrmAxis {
+    SVT_AV1_ARCHIVE_PRM_AXIS_SHADOW = 0,
+    SVT_AV1_ARCHIVE_PRM_AXIS_TEXTURE,
+    SVT_AV1_ARCHIVE_PRM_AXIS_EDGE,
+    SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA,
+    SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL,
+    SVT_AV1_ARCHIVE_PRM_AXIS_COUNT
+} SvtAv1ArchivePrmAxis;
+
+/*
+ * A dimension-specific frame summary. Percentiles are computed over valid
+ * spatial cells only. tail_count_above_p99 counts cells strictly above p99;
+ * max_value_count preserves the multiplicity of the most extreme value.
+ */
+typedef struct SvtAv1ArchivePrmAxisSummary {
+    uint32_t valid_cell_count;
+    uint32_t tail_count_above_p99;
+    uint32_t max_value_count;
+    uint8_t  mean_risk;
+    uint8_t  p95;
+    uint8_t  p99;
+    uint8_t  p999;
+    uint8_t  max_risk;
+    uint8_t  reserved[3];
+} SvtAv1ArchivePrmAxisSummary;
+
+typedef struct SvtAv1ArchivePrmSummary {
+    uint8_t valid_axes;
+    uint8_t reserved[3];
+    SvtAv1ArchivePrmAxisSummary axis[SVT_AV1_ARCHIVE_PRM_AXIS_COUNT];
+} SvtAv1ArchivePrmSummary;
+
 typedef struct SvtAv1ArchivePrmMap {
     uint16_t cell_size;
     uint16_t columns;
@@ -56,6 +89,7 @@ typedef struct SvtAv1ArchivePrmMap {
     uint16_t reserved;
     uint32_t cell_count;
     SvtAv1ArchivePrmCell* cells;
+    SvtAv1ArchivePrmSummary summary;
 } SvtAv1ArchivePrmMap;
 
 /*
@@ -65,6 +99,8 @@ typedef struct SvtAv1ArchivePrmMap {
  */
 EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
                                         SvtAv1ArchivePrmMap* risk_map);
+void svt_av1_archive_prm_summarize(const SvtAv1ArchivePrmMap* risk_map,
+                                  SvtAv1ArchivePrmSummary* summary);
 void svt_av1_archive_prm_deinit(SvtAv1ArchivePrmMap* risk_map);
 
 #ifdef __cplusplus

@@ -14,6 +14,13 @@
 #define ROI_DP_GROUPS (SVT_AV1_ROI_MAX_SEGMENTS + 1)
 #define ROI_DP_ITEMS (SVT_AV1_ROI_QP_OFFSET_COUNT + 1)
 #define ROI_COST_INF UINT64_MAX
+/*
+ * Bound the total histogram weight so every prefix sum, prefix square, and
+ * signed intermediate in roi_group_cost() remains representable. The maximum
+ * squared distance between two supported offsets (-255 and +255) is 510^2.
+ */
+#define ROI_MAX_GROUP_COST_PER_ITEM (UINT64_C(510) * UINT64_C(510))
+#define ROI_MAX_TOTAL_WEIGHT ((uint64_t)INT64_MAX / ROI_MAX_GROUP_COST_PER_ITEM)
 
 static uint64_t roi_group_cost(uint16_t start, uint16_t end,
                                const int16_t offsets[SVT_AV1_ROI_QP_OFFSET_COUNT],
@@ -45,6 +52,7 @@ bool svt_av1_roi_map_compress_histogram(
     int16_t offsets[SVT_AV1_ROI_QP_OFFSET_COUNT];
     uint64_t weights[SVT_AV1_ROI_QP_OFFSET_COUNT];
     uint16_t unique_count = 0;
+    uint64_t total_weight = 0;
 
     for (int qp_offset = ROI_OFFSET_MIN; qp_offset <= ROI_OFFSET_MAX;
          ++qp_offset) {
@@ -52,8 +60,20 @@ bool svt_av1_roi_map_compress_histogram(
         if (count == 0) {
             continue;
         }
-        offsets[unique_count] = (int16_t)qp_offset;
+
+        /*
+         * roi_group_cost() uses signed 64-bit intermediates and returns a
+         * signed cost before converting it to uint64_t. Refuse pathological
+         * histograms instead of allowing prefix arithmetic to wrap. Real ROI
+         * maps are bounded by the configured frame dimensions and are far
+         * below this limit.
+         */
+        if ((uint64_t)count > ROI_MAX_TOTAL_WEIGHT - total_weight) {
+            return false;
+        }
         weights[unique_count] = (uint64_t)count;
+        total_weight += weights[unique_count];
+        offsets[unique_count] = (int16_t)qp_offset;
         ++unique_count;
     }
 

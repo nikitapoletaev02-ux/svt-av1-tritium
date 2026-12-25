@@ -139,4 +139,21 @@ TEST(RoiMapCompressionTest, RejectsAnEmptyHistogram) {
         &segment_count));
 }
 
+TEST(RoiMapCompressionTest, RejectsWeightsThatCouldOverflowCostArithmetic) {
+    if (sizeof(size_t) >= sizeof(uint64_t)) {
+        Histogram histogram = {};
+        histogram[255 + kOffsetBias] =
+            static_cast<size_t>(static_cast<uint64_t>(INT64_MAX) / 260100 + 1);
+
+        SegmentQps segment_qp = {};
+        SegmentMap offset_to_segment = {};
+        uint8_t segment_count = 0;
+
+        EXPECT_FALSE(svt_av1_roi_map_compress_histogram(
+            histogram.data(), segment_qp.data(), offset_to_segment.data(),
+            &segment_count));
+    }
+}
+
+
 }  // namespace

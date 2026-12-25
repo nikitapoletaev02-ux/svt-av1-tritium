@@ -173,7 +173,7 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->v_stride = src->v_stride;
     view->bit_depth = (uint8_t)src->bit_depth;
 
-    if (!view->high_bit_depth) {
+    if (src->bit_depth == EB_EIGHT_BIT) {
         view->y8 = src->y_buffer;
         view->u8 = src->u_buffer;
         view->v8 = src->v_buffer;

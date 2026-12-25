@@ -2043,7 +2043,6 @@ static void recode_loop_decision_maker(PictureControlSet* pcs, SequenceControlSe
             for (int sb_addr = 0; sb_addr < pcs->sb_total_count; ++sb_addr) {
                 pcs->sb_ptr_array[sb_addr]->qindex = frm_hdr->quantization_params.base_q_idx;
             }
-            svt_aom_finalize_roi_map_segmentation(pcs, scs);
             *do_recode = true;
         }
         return;
@@ -2112,7 +2111,6 @@ static void recode_loop_decision_maker(PictureControlSet* pcs, SequenceControlSe
             // adjust delta q res and normalize superblock delta q values to reduce signaling overhead
             svt_av1_normalize_sb_delta_q(pcs);
         }
-        svt_aom_finalize_roi_map_segmentation(pcs, scs);
     } else {
         ppcs->loop_count = 0;
     }
@@ -2814,6 +2812,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
             mdc_init_qp_update(pcs);
             // init segment for re-encode frame
             svt_aom_init_enc_dec_segement(pcs->ppcs);
+            svt_aom_finalize_roi_map_segmentation(pcs, scs);
 
             // post tile based encdec task
             EbObjectWrapper* enc_dec_re_encode_tasks_wrapper;
@@ -3247,6 +3246,7 @@ EbErrorType svt_aom_mode_decision_kernel_iter(void* context) {
                 mdc_init_qp_update(pcs);
                 // init segment for re-encode frame
                 svt_aom_init_enc_dec_segement(pcs->ppcs);
+                svt_aom_finalize_roi_map_segmentation(pcs, scs);
                 EbObjectWrapper* enc_dec_re_encode_tasks_wrapper;
                 uint16_t         tg_count = pcs->ppcs->tile_group_cols * pcs->ppcs->tile_group_rows;
                 for (uint16_t tile_group_idx = 0; tile_group_idx < tg_count; tile_group_idx++) {

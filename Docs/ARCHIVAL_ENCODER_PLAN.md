@@ -4,7 +4,7 @@
 **Working branch:** `archive-quality-dev`  
 **Baseline branch:** `main`  
 **Baseline commit:** `6ef3d8769a394ef14d9518dc49409b59b84cbc0e`  
-**Status:** Engineering plan; implementation and runtime validation have not yet begun.
+**Status:** P0.1 ROI grouping implementation is present on `archive-quality-dev` and under draft PR review. Focused utility compilation has passed; full repository build, integrated unit tests, E2E tests, and subjective validation remain pending.
 
 This document is the project specification and implementation checklist. It is intentionally conservative: correctness, reproducibility, and preservation of source appearance take priority over bitrate reduction or encoding speed.
 
@@ -657,3 +657,32 @@ The project is successful when:
 - quality claims are supported by reproducible tests and subjective evidence.
 
 The project is not complete merely because it produces smaller files, scores higher on one metric, or compiles successfully.
+
+
+---
+
+## 11. Implementation progress (2026-12-25)
+
+### P0.1 — ROI rare-offset grouping
+
+**Code:** draft PR [#1](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/1)  
+**Branch head:** `4b78183287742eb347126bb2b8a5b991f78db73d`
+
+Implemented:
+- Extracted histogram compression into `Source/App/roi_map_utils.c` and `.h`.
+- Replaced weighted-quantile grouping with deterministic dynamic programming over sorted QP offsets.
+- Uses each group's minimum offset as its representative. A compressed class therefore never weakens the protection of any original offset assigned to it.
+- Added GoogleTest coverage for exact mapping with at most eight distinct offsets, the 4K rare-protective-offset case, conservative mapping, determinism, and empty input.
+- Registered the utility in the application, unit-test, and E2E source lists.
+
+Validation evidence:
+- The actual `roi_map_utils.c` compiled with GCC using `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined`.
+- A focused executable using the actual utility passed the 4K rare-offset regression and an all-511-offset conservative-mapping check.
+- A separate standalone harness for the algorithm also passed exact-value, 4K rare-offset, conservative-mapping, determinism, and empty-input checks.
+- The full repository CMake build and GoogleTest/E2E suites have not yet run. No successful full-project CI result has been observed at this point.
+
+Not included in P0.1:
+- Segment-ID direction and overlap priority in `segmentation.c` remain unchanged. This is P0.2 and must be handled independently with a regression test.
+- ROI effective-Q-index invariants after Variance Boost, TPL, delta-Q and recode remain P0.3/P0.4.
+
+P0.1 must not be marked complete until the integrated build/tests pass and the PR has been reviewed.

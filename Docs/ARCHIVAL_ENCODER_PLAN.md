@@ -871,3 +871,27 @@ Interpretation limits:
 Validation:
 - Static source review completed; full C/C++ build and GoogleTest have not run.
 - E2E, high-resolution memory profiling, and subjective calibration remain pending.
+
+### P1.3 — Compact block-matched temporal PRM proxy
+
+**Code:** draft stacked PR [#8](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/8)
+**Branch:** `p1-3-temporal-prm-proxy`, based on P1.2.
+
+Implemented:
+- Keep one compact previous-source luma history per EncodeContext. It stores one native-depth `uint16_t` sample per 2×2 source region (one quarter of the original sample count).
+- Each 16×16 PRM cell uses local block matching over a ±4 source-pixel search window to calculate a best mean-absolute residual against the prior frame.
+- Store the result as a provisional temporal residual score; recompute independent axis summaries after the temporal values are attached.
+- Protect history updates with an EncodeContext-owned mutex and release the history buffer in the EncodeContext destructor.
+- Only mark temporal risk valid for consecutive picture numbers with unchanged dimensions and bit depth. First frame, gaps, geometry/bit-depth changes re-prime the history. Overlay pictures are skipped.
+- Reject invalid source descriptors and PRM maps whose geometry does not match the current source.
+- Add unit cases for static-frame zero residual, large source change, small translation, split 10-bit history, frame-number gaps, and resolution changes.
+
+Limits:
+- This is a small local block-matching proxy, not AV1 motion estimation and not a validated motion model. Large motion, occlusions, scene cuts, repeated textures, and sampling aliasing can affect the result.
+- Temporal features remain diagnostic only and do not affect encoder decisions.
+- The history adds one quarter-resolution plane in 16-bit storage, in addition to the full-resolution per-PCS source snapshots.
+
+Validation:
+- Static lifecycle, lock, input-order, and picture-number checks completed.
+- A small Python numeric check confirms the synthetic +2-pixel translation maps to a zero residual in the intended test cell; this is not a C/C++ runtime test.
+- GoogleTest, full build, sanitizers, end-to-end decode, high-resolution memory profiling, and subjective calibration remain pending.

@@ -50,7 +50,7 @@ typedef struct SvtAv1ArchivePrmCell {
     uint8_t  p10_luma;
     uint8_t  dark_pixel_fraction;
     uint8_t  shadow_gradient;
-    uint8_t  mean_abs_chroma_gradient;
+    uint16_t mean_abs_chroma_gradient;
 } SvtAv1ArchivePrmCell;
 
 typedef struct SvtAv1ArchivePrmMap {

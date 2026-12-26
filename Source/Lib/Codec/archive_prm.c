@@ -217,11 +217,14 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
 
     const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
     const uint32_t chroma_variance8 = cell->chroma_variance / (scale * scale);
-    const uint32_t mean_chroma_gradient = gradient_count ? (uint32_t)(gradient_sum / gradient_count) / scale : 0;
-    cell->mean_abs_chroma_gradient =
-        mean_chroma_gradient > UINT8_MAX ? UINT8_MAX : (uint8_t)mean_chroma_gradient;
+    const uint32_t mean_chroma_gradient =
+        gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
+    cell->mean_abs_chroma_gradient = mean_chroma_gradient > UINT16_MAX
+        ? UINT16_MAX
+        : (uint16_t)mean_chroma_gradient;
+    const uint32_t chroma_gradient8 = mean_chroma_gradient / scale;
     const uint32_t chroma_variance_risk = chroma_variance8 / 32;
-    const uint32_t chroma_edge_risk = mean_chroma_gradient * 8;
+    const uint32_t chroma_edge_risk = chroma_gradient8 * 8;
     cell->chroma_risk = archive_prm_clamp_risk(MAX(chroma_variance_risk, chroma_edge_risk));
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
 }

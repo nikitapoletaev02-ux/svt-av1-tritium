@@ -85,6 +85,23 @@ void destroy_map(SvtAv1ArchivePrmMap* map) {
 
 } // namespace
 
+TEST(ArchivePrmTest, LowerLumaPercentileCanBeExactlyBlack) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    std::memset(source->y_buffer, 0, (size_t)source->y_stride * source->height);
+
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].p10_luma, 0);
+    EXPECT_EQ(map.cells[0].dark_pixel_fraction, 255);
+    EXPECT_EQ(map.cells[0].shadow_gradient, 0);
+    EXPECT_EQ(map.cells[0].shadow_risk, 0);
+
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, FlatFrameHasNoEdgeOrTextureRisk) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

@@ -107,11 +107,37 @@ typedef struct SvtAv1ArchivePrmMetadata {
 } SvtAv1ArchivePrmMetadata;
 
 /*
+ * Quarter-resolution native-depth luma retained per PCS for ordered temporal
+ * analysis. It stores about W*H/4 uint16 samples, or one quarter of a
+ * full-resolution 16-bit luma plane's storage.
+ * A full immutable YUV source snapshot is separate and only retained when
+ * archive_quality_preserve_source is enabled.
+ */
+typedef struct SvtAv1ArchivePrmTemporalSamples {
+    uint16_t* samples;
+    uint32_t  source_width;
+    uint32_t  source_height;
+    uint32_t  sample_width;
+    uint32_t  sample_height;
+    uint8_t   bit_depth;
+    uint8_t   color_range;
+    uint8_t   color_range_provided;
+    uint8_t   reserved;
+} SvtAv1ArchivePrmTemporalSamples;
+
+/*
  * Add a compact local block-matched temporal residual proxy to a spatial map.
  * This does not use AV1 motion vectors and is not a validated motion model.
  * The opaque history object is owned by EncodeContext. Non-consecutive frames
  * or changes in layout re-prime history but leave temporal risk invalid.
  */
+EbErrorType svt_av1_archive_prm_prepare_temporal_samples(
+    const EbPictureBufferDesc* source, const SvtAv1ArchivePrmMetadata* metadata,
+    SvtAv1ArchivePrmTemporalSamples* samples);
+void svt_av1_archive_prm_temporal_samples_deinit(SvtAv1ArchivePrmTemporalSamples* samples);
+EbErrorType svt_av1_archive_prm_analyze_temporal_samples_with_metadata(
+    const SvtAv1ArchivePrmTemporalSamples* samples, SvtAv1ArchivePrmMap* risk_map,
+    void** history, uint64_t picture_number, const SvtAv1ArchivePrmMetadata* metadata);
 EbErrorType svt_av1_archive_prm_analyze_temporal_with_metadata(
     const EbPictureBufferDesc* source, SvtAv1ArchivePrmMap* risk_map, void** history,
     uint64_t picture_number, const SvtAv1ArchivePrmMetadata* metadata);

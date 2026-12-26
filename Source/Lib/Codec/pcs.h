@@ -786,8 +786,9 @@ typedef struct PictureParentControlSet {
     EbPictureBufferDesc* enhanced_downscaled_pic;
     EbPictureBufferDesc* enhanced_unscaled_pic;
     EbPictureBufferDesc* mcd_fgs_pic; // pre-denoise snapshot for auto FGS; no border; consumed by PD kernel
-    EbPictureBufferDesc* archive_source_pic; // immutable input snapshot for archival PRM / quality guard
+    EbPictureBufferDesc* archive_source_pic; // retained only when post-decode archival guard is requested
     SvtAv1ArchivePrmMap archive_prm; // source-derived risk features for the archival controller
+    SvtAv1ArchivePrmTemporalSamples archive_prm_temporal_samples; // compact native-depth luma for ordered PD
     // if 422/444 input, down sample to 420 for MD
     EbPictureBufferDesc*       chroma_downsampled_pic;
     bool                       is_chroma_downsampled_picture_ptr_owner;

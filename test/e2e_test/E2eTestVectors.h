@@ -222,9 +222,9 @@ typedef struct EncTestSetting {
     std::string get_setting_cli() const {
         std::string str;
         for (auto x : setting) {
-            // EnableRoiMap and ArchiveQuality are test-harness switches that
-            // configure public API fields. They are not SvtAv1EncApp CLI tokens.
-            if (x.first == "EnableRoiMap" || x.first == "ArchiveQuality")
+            // These are test-harness switches for public API fields, not CLI tokens.
+            if (x.first == "EnableRoiMap" || x.first == "ArchiveQuality" ||
+                x.first == "ArchiveQualityPreserveSource")
                 continue;
             append_token(str, x.first.c_str());
             str += x.second;

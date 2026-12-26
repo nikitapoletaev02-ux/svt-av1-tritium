@@ -843,7 +843,8 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
                           roi_map_test_vectors, make_roi_map_events(16, 1));
 
     EncSetting archival_snapshot = {
-        {"ArchiveQuality", "1"}, {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
+        {"ArchiveQuality", "1"}, {"ArchiveQualityPreserveSource", "1"},
+        {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
         {"RateControlMode", "0"}, {"QP", "20"}, {"EncoderMode", "7"},
         {"AdaptiveQuantization", "2"}, {"EnableVarianceBoost", "1"},
         {"VarianceBoostStrength", "3"}, {"LevelOfParallelism", "2"}};
@@ -859,6 +860,14 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
     archival_studio_range.emplace("ColorRange", "0");
     settings.emplace_back("RoiMap16ImmutableSourceStudioRange", archival_studio_range,
                           roi_map_test_vectors, make_roi_map_events(16, 0));
+
+    EncSetting archival_compact_temporal = {
+        {"ArchiveQuality", "1"}, {"RateControlMode", "0"}, {"QP", "20"},
+        {"EncoderMode", "7"}, {"AdaptiveQuantization", "2"},
+        {"EnableVarianceBoost", "1"}, {"VarianceBoostStrength", "3"},
+        {"LevelOfParallelism", "2"}};
+    settings.emplace_back("ArchiveQualityCompactTemporalHistory", archival_compact_temporal,
+                          roi_map_test_vectors);
 
     EncSetting archival_temporal_parallel = {
         {"ArchiveQuality", "1"}, {"RateControlMode", "0"}, {"QP", "20"},

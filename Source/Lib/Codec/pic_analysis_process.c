@@ -2084,16 +2084,21 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
             SVT_ERROR("Unable to preserve immutable archival source frame\n");
             return snapshot_err;
         }
-        const EbErrorType prm_err =
-            svt_av1_archive_prm_analyze(pcs->archive_source_pic, &pcs->archive_prm);
+        const SvtAv1ArchivePrmMetadata prm_metadata = {
+            pcs->scs->static_config.color_range,
+            pcs->scs->static_config.color_range_provided
+        };
+        const EbErrorType prm_err = svt_av1_archive_prm_analyze_with_metadata(
+            pcs->archive_source_pic, &prm_metadata, &pcs->archive_prm);
         if (prm_err != EB_ErrorNone) {
             SVT_ERROR("Unable to build archival perceptual risk map\n");
             return prm_err;
         }
         EncodeContext* const enc_ctx = pcs->scs->enc_ctx;
         svt_block_on_mutex(enc_ctx->archive_prm_history_mutex);
-        const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal(
-            pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history, pcs->picture_number);
+        const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal_with_metadata(
+            pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history,
+            pcs->picture_number, &prm_metadata);
         svt_release_mutex(enc_ctx->archive_prm_history_mutex);
         if (temporal_err != EB_ErrorNone) {
             SVT_ERROR("Unable to update archival temporal risk history\n");

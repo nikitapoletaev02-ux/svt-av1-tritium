@@ -966,3 +966,21 @@ Interpretation limits:
 Validation:
 - Static source review completed for range normalization and one-sample chroma halo.
 - Tests are registered but not run; full build, sanitizers, E2E, decoder checks, profiling, and subjective calibration remain pending.
+
+### P1.7 — Odd-dimension chroma preservation in immutable snapshots
+
+**Code:** draft stacked PR [#12](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/12)
+**Branch:** `p1-7-odd-dimension-source-snapshot`, based on P1.6.
+
+Finding:
+- `archive_source.c` previously used floor division for chroma plane copy width/height. SVT descriptors use ceil-divided dimensions for subsampled formats, so an odd-sized 4:2:0 or 4:2:2 source could lose the final chroma sample row/column in the archival snapshot.
+
+Implemented:
+- Compute each plane's visible width/height with ceil division by that plane's subsampling factors.
+- Preserve the corrected chroma width for both packed/base samples and split bit-increment copy rows.
+- Generalize unit-test source helpers to odd dimensions and 4:2:0/4:2:2/4:4:4 layouts.
+- Add odd 19×15 tests for 4:2:0 split 10-bit (including final bit-increment byte), 4:2:2 packed 10-bit, and 4:4:4 8-bit.
+
+Validation:
+- Static comparison to `svt_picture_buffer_desc_ctor()` confirms ceil-divided visible chroma geometry.
+- Tests are registered but not executed; full build, GoogleTest, ASan/UBSan, E2E, and odd-resolution memory profiling remain pending.

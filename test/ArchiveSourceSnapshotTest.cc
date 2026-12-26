@@ -14,12 +14,14 @@
 
 namespace {
 
-EbErrorType create_test_picture(EbPictureBufferDesc** picture, EbBitDepth bit_depth, bool split_mode) {
+EbErrorType create_test_picture(EbPictureBufferDesc** picture, EbBitDepth bit_depth, bool split_mode,
+                                 EbColorFormat color_format = EB_YUV420,
+                                 uint16_t width = 18, uint16_t height = 14) {
     EbPictureBufferDescInitData init_data = {};
-    init_data.max_width = 18;
-    init_data.max_height = 14;
+    init_data.max_width = width;
+    init_data.max_height = height;
     init_data.bit_depth = bit_depth;
-    init_data.color_format = EB_YUV420;
+    init_data.color_format = color_format;
     init_data.buffer_enable_mask = PICTURE_BUFFER_DESC_FULL_MASK;
     init_data.border = 0;
     init_data.split_mode = split_mode;
@@ -37,8 +39,10 @@ void fill_picture(EbPictureBufferDesc* picture) {
         if (!picture->buffer[plane]) {
             continue;
         }
-        const uint32_t width = picture->width >> (plane ? ss_x : 0);
-        const uint32_t height = picture->height >> (plane ? ss_y : 0);
+        const uint32_t plane_ss_x = plane ? ss_x : 0;
+        const uint32_t plane_ss_y = plane ? ss_y : 0;
+        const uint32_t width = (picture->width + ((1u << plane_ss_x) - 1u)) >> plane_ss_x;
+        const uint32_t height = (picture->height + ((1u << plane_ss_y) - 1u)) >> plane_ss_y;
         for (uint32_t y = 0; y < height; ++y) {
             uint8_t* row = picture->buffer[plane] + (size_t)y * picture->stride[plane] * bytes_per_sample;
             for (uint32_t x = 0; x < width * bytes_per_sample; ++x) {
@@ -71,8 +75,10 @@ void expect_picture_equal(const EbPictureBufferDesc* a, const EbPictureBufferDes
             EXPECT_EQ(b->buffer[plane], nullptr);
             continue;
         }
-        const uint32_t width = a->width >> (plane ? ss_x : 0);
-        const uint32_t height = a->height >> (plane ? ss_y : 0);
+        const uint32_t plane_ss_x = plane ? ss_x : 0;
+        const uint32_t plane_ss_y = plane ? ss_y : 0;
+        const uint32_t width = (a->width + ((1u << plane_ss_x) - 1u)) >> plane_ss_x;
+        const uint32_t height = (a->height + ((1u << plane_ss_y) - 1u)) >> plane_ss_y;
         for (uint32_t y = 0; y < height; ++y) {
             EXPECT_EQ(std::memcmp(a->buffer[plane] + (size_t)y * a->stride[plane] * bytes_per_sample,
                                   b->buffer[plane] + (size_t)y * b->stride[plane] * bytes_per_sample,
@@ -141,6 +147,62 @@ TEST(ArchiveSourceSnapshotTest, CopiesPackedTenBitPlanes) {
     EXPECT_EQ(source->buffer_bit_inc[0], nullptr);
     EXPECT_NE(snapshot, source);
     expect_picture_equal(source, snapshot);
+
+    EB_DELETE(source);
+    EB_DELETE(snapshot);
+}
+
+TEST(ArchiveSourceSnapshotTest, CopiesOdd420SplitTenBitChromaEdges) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, true, EB_YUV420, 19, 15), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_picture(source);
+
+    EbPictureBufferDesc* snapshot = nullptr;
+    ASSERT_EQ(svt_av1_archive_source_snapshot(source, &snapshot), EB_ErrorNone);
+    ASSERT_NE(snapshot, nullptr);
+    EXPECT_EQ(snapshot->u_buffer[(size_t)7 * snapshot->u_stride + 9],
+              source->u_buffer[(size_t)7 * source->u_stride + 9]);
+    EXPECT_EQ(snapshot->v_buffer[(size_t)7 * snapshot->v_stride + 9],
+              source->v_buffer[(size_t)7 * source->v_stride + 9]);
+    EXPECT_EQ(snapshot->u_buffer_bit_inc[(size_t)7 * (snapshot->u_stride_bit_inc >> 2) + 2],
+              source->u_buffer_bit_inc[(size_t)7 * (source->u_stride_bit_inc >> 2) + 2]);
+    expect_picture_equal(source, snapshot);
+
+    EB_DELETE(source);
+    EB_DELETE(snapshot);
+}
+
+TEST(ArchiveSourceSnapshotTest, CopiesOdd422PackedTenBitChromaEdges) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, false, EB_YUV422, 19, 15), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_picture(source);
+
+    EbPictureBufferDesc* snapshot = nullptr;
+    ASSERT_EQ(svt_av1_archive_source_snapshot(source, &snapshot), EB_ErrorNone);
+    ASSERT_NE(snapshot, nullptr);
+    expect_picture_equal(source, snapshot);
+    EXPECT_EQ(std::memcmp(snapshot->v_buffer + (size_t)14 * snapshot->v_stride,
+                          source->v_buffer + (size_t)14 * source->v_stride,
+                          (size_t)10 * 2), 0);
+
+    EB_DELETE(source);
+    EB_DELETE(snapshot);
+}
+
+TEST(ArchiveSourceSnapshotTest, CopiesOdd444EightBitLumaAndChromaEdges) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false, EB_YUV444, 19, 15), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_picture(source);
+
+    EbPictureBufferDesc* snapshot = nullptr;
+    ASSERT_EQ(svt_av1_archive_source_snapshot(source, &snapshot), EB_ErrorNone);
+    ASSERT_NE(snapshot, nullptr);
+    expect_picture_equal(source, snapshot);
+    EXPECT_EQ(snapshot->v_buffer[(size_t)14 * snapshot->v_stride + 18],
+              source->v_buffer[(size_t)14 * source->v_stride + 18]);
 
     EB_DELETE(source);
     EB_DELETE(snapshot);

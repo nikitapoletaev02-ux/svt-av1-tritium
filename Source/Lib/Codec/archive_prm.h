@@ -34,10 +34,11 @@ enum SvtAv1ArchivePrmFeatureFlags {
  * drive quantizer decisions until subjective calibration and validation.
  */
 typedef struct SvtAv1ArchivePrmCell {
-    uint16_t mean_luma;
+    uint16_t mean_luma; /* raw input code values */
     uint16_t mean_abs_gradient;
     uint16_t mean_abs_laplacian;
-    uint16_t reserved;
+    uint8_t  normalized_mean_luma; /* normalized to 0..255 active luma range */
+    uint8_t  sample_coverage; /* percentage of the nominal 16x16 cell covered */
     uint32_t luma_variance;
     uint32_t chroma_variance;
     uint8_t  shadow_risk;
@@ -45,9 +46,9 @@ typedef struct SvtAv1ArchivePrmCell {
     uint8_t  edge_risk;
     uint8_t  chroma_risk;
     uint8_t  temporal_risk;
-    uint8_t  confidence;
+    uint8_t  confidence; /* also reduced when source color-range metadata is implicit */
     uint8_t  valid_features;
-    uint8_t  reserved2;
+    uint8_t  reserved;
 } SvtAv1ArchivePrmCell;
 
 typedef enum SvtAv1ArchivePrmAxis {
@@ -88,9 +89,17 @@ typedef struct SvtAv1ArchivePrmMap {
     uint16_t rows;
     uint16_t reserved;
     uint32_t cell_count;
+    uint8_t  source_color_range;
+    uint8_t  color_range_provided;
+    uint16_t reserved_range;
     SvtAv1ArchivePrmCell* cells;
     SvtAv1ArchivePrmSummary summary;
 } SvtAv1ArchivePrmMap;
+
+typedef struct SvtAv1ArchivePrmMetadata {
+    EbColorRange color_range;
+    bool color_range_provided;
+} SvtAv1ArchivePrmMetadata;
 
 /*
  * Add a compact local block-matched temporal residual proxy to a spatial map.
@@ -98,6 +107,9 @@ typedef struct SvtAv1ArchivePrmMap {
  * The opaque history object is owned by EncodeContext. Non-consecutive frames
  * or changes in layout re-prime history but leave temporal risk invalid.
  */
+EbErrorType svt_av1_archive_prm_analyze_temporal_with_metadata(
+    const EbPictureBufferDesc* source, SvtAv1ArchivePrmMap* risk_map, void** history,
+    uint64_t picture_number, const SvtAv1ArchivePrmMetadata* metadata);
 EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* source,
                                                  SvtAv1ArchivePrmMap* risk_map,
                                                  void** history,
@@ -109,6 +121,9 @@ void svt_av1_archive_prm_history_deinit(void** history);
  * this reconstructs native-depth samples before calculating statistics.
  * Temporal risk remains explicitly unavailable in this single-frame pass.
  */
+EbErrorType svt_av1_archive_prm_analyze_with_metadata(
+    const EbPictureBufferDesc* source, const SvtAv1ArchivePrmMetadata* metadata,
+    SvtAv1ArchivePrmMap* risk_map);
 EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
                                         SvtAv1ArchivePrmMap* risk_map);
 void svt_av1_archive_prm_summarize(const SvtAv1ArchivePrmMap* risk_map,

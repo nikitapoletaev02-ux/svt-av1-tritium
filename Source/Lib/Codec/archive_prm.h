@@ -93,12 +93,8 @@ typedef struct SvtAv1ArchivePrmMap {
 } SvtAv1ArchivePrmMap;
 
 /*
- * Analyze a source frame into a 16x16 spatial risk map. For split HBD input,
- * this reconstructs native-depth samples before calculating statistics.
- * Temporal risk remains explicitly unavailable in this single-frame pass.
- */
-/*
- * Add a compact motion-compensated temporal residual proxy to a spatial map.
+ * Add a compact local block-matched temporal residual proxy to a spatial map.
+ * This does not use AV1 motion vectors and is not a validated motion model.
  * The opaque history object is owned by EncodeContext. Non-consecutive frames
  * or changes in layout re-prime history but leave temporal risk invalid.
  */
@@ -107,6 +103,12 @@ EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* sour
                                                  void** history,
                                                  uint64_t picture_number);
 void svt_av1_archive_prm_history_deinit(void** history);
+
+/*
+ * Analyze a source frame into a 16x16 spatial risk map. For split HBD input,
+ * this reconstructs native-depth samples before calculating statistics.
+ * Temporal risk remains explicitly unavailable in this single-frame pass.
+ */
 EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
                                         SvtAv1ArchivePrmMap* risk_map);
 void svt_av1_archive_prm_summarize(const SvtAv1ArchivePrmMap* risk_map,

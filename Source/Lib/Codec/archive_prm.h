@@ -108,7 +108,7 @@ typedef struct SvtAv1ArchivePrmMetadata {
 
 /*
  * Quarter-resolution native-depth luma retained per PCS for ordered temporal
- * analysis. This is approximately 1/8 of a full-resolution 16-bit frame.
+ * analysis. This is one quarter of a full-resolution 16-bit luma plane.
  * A full immutable YUV source snapshot is separate and only retained when
  * archive_quality_preserve_source is enabled.
  */

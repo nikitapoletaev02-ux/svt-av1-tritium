@@ -1480,22 +1480,20 @@ typedef struct EbSvtAv1EncConfiguration {
     uint32_t mc_denoise_mem_limit;
 
     /**
-     * @brief Keep an unmodified native-depth copy of each input frame before
-     * in-place preprocessing, for archival perceptual analysis and
-     * post-decode quality validation.
-     * 0: disabled
+     * @brief Enable source-derived archival PRM analysis before any in-place
+     * preprocessing. Retains compact PRM features and quarter-resolution
+     * native-depth luma samples for temporal analysis. Does not retain a full
+     * YUV source frame unless archive_quality_preserve_source is also enabled.
+     * 0: disabled (default)
      * 1: enabled
-     * Default is 0. May allocate one full source-frame buffer for each
-     * PictureParentControlSet object that processes a frame; peak memory
-     * therefore scales with the configured picture-control-set pool size.
      */
     bool archive_quality;
 
     /**
-     * @brief Retain the full immutable source picture for a future post-decode
-     * archival quality guard. When false, PRM features are extracted directly
-     * from the unmodified input at Picture Analysis start and only quarter-
-     * resolution native-depth luma samples are kept for temporal analysis.
+     * @brief Retain a full immutable native-depth YUV source picture for a
+     * future post-decode archival quality guard. This also enables
+     * archive_quality. When false, archival analysis uses the compact PRM
+     * feature map plus quarter-resolution luma samples.
      * 0: disabled (default, compact mode)
      * 1: keep one full source frame per PictureParentControlSet pool object
      */

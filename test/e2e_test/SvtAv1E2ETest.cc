@@ -865,7 +865,7 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
         {"ArchiveQuality", "1"}, {"RateControlMode", "0"}, {"QP", "20"},
         {"EncoderMode", "7"}, {"AdaptiveQuantization", "2"},
         {"EnableVarianceBoost", "1"}, {"VarianceBoostStrength", "3"},
-        {"LevelOfParallelism", "5"}};
+        {"LevelOfParallelism", "2"}};
     settings.emplace_back("ArchiveQualityCompactTemporalHistory", archival_compact_temporal,
                           roi_map_test_vectors);
 

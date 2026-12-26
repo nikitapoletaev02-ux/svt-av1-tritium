@@ -4870,8 +4870,8 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
                  "PictureParentControlSet pool object; memory use can increase substantially at high "
                  "resolutions and parallelism.\n");
     } else if (scs->static_config.archive_quality) {
-        SVT_WARN("--archive-quality uses compact PRM features and quarter-resolution temporal luma samples; "
-                 "full source frames are not retained after Picture Analysis.\n");
+        SVT_WARN("--archive-quality uses compact PRM features and quarter-resolution native-depth luma samples "
+                 "per PictureParentControlSet; no full YUV source frame is retained.\n");
     }
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(

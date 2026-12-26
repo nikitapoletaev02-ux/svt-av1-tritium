@@ -234,6 +234,62 @@ TEST(ArchivePrmTest, PackedTenBitIsAnalyzedAtNativePrecision) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmSummaryTest, PreservesRareHighRiskCellInIndependentAxisTails) {
+    SvtAv1ArchivePrmCell cells[100] = {};
+    for (auto& cell : cells) {
+        cell.valid_features = SVT_AV1_ARCHIVE_PRM_SHADOW_VALID |
+            SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID | SVT_AV1_ARCHIVE_PRM_EDGE_VALID |
+            SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
+    }
+
+    cells[99].edge_risk = 255;
+    cells[98].texture_risk = 180;
+    cells[97].chroma_risk = 220;
+
+    SvtAv1ArchivePrmMap map = {};
+    map.cells = cells;
+    map.cell_count = 100;
+    SvtAv1ArchivePrmSummary summary = {};
+    svt_av1_archive_prm_summarize(&map, &summary);
+
+    const auto& edge = summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_EDGE];
+    EXPECT_EQ(edge.valid_cell_count, 100u);
+    EXPECT_EQ(edge.mean_risk, 2);
+    EXPECT_EQ(edge.p99, 0);
+    EXPECT_EQ(edge.p999, 255);
+    EXPECT_EQ(edge.max_risk, 255);
+    EXPECT_EQ(edge.max_value_count, 1u);
+    EXPECT_EQ(edge.tail_count_above_p99, 1u);
+
+    const auto& texture = summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_TEXTURE];
+    EXPECT_EQ(texture.max_risk, 180);
+    EXPECT_EQ(texture.max_value_count, 1u);
+    EXPECT_EQ(texture.tail_count_above_p99, 1u);
+
+    const auto& chroma = summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA];
+    EXPECT_EQ(chroma.max_risk, 220);
+    EXPECT_EQ(chroma.tail_count_above_p99, 1u);
+}
+
+TEST(ArchivePrmSummaryTest, KeepsUnavailableTemporalAxisInvalid) {
+    SvtAv1ArchivePrmCell cells[4] = {};
+    for (auto& cell : cells) {
+        cell.valid_features = SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
+            SVT_AV1_ARCHIVE_PRM_SHADOW_VALID | SVT_AV1_ARCHIVE_PRM_EDGE_VALID;
+        cell.edge_risk = 4;
+    }
+
+    SvtAv1ArchivePrmMap map = {};
+    map.cells = cells;
+    map.cell_count = 4;
+    SvtAv1ArchivePrmSummary summary = {};
+    svt_av1_archive_prm_summarize(&map, &summary);
+
+    EXPECT_EQ(summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL].valid_cell_count, 0u);
+    EXPECT_EQ(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
+    EXPECT_NE(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_EDGE), 0);
+}
+
 TEST(ArchivePrmTest, ReusesCellStorageForSameGeometry) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

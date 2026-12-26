@@ -296,6 +296,22 @@ TEST(ArchivePrmTemporalSamplesTest, SplitTenBitSamplesRetainNativePrecision) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmTemporalSamplesTest, PackedTenBitSamplesRetainNativePrecision) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, false};
+
+    SvtAv1ArchivePrmTemporalSamples samples = {};
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    EXPECT_EQ(source->buffer_bit_inc[0], nullptr);
+    EXPECT_EQ(samples.samples[0], 256u);
+
+    svt_av1_archive_prm_temporal_samples_deinit(&samples);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTemporalSamplesTest, OddDimensionsUseCeilDividedQuarterResolution) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture_size(&source, 19, 15, EB_EIGHT_BIT, false), EB_ErrorNone);

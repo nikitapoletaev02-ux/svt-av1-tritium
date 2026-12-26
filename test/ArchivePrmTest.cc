@@ -116,6 +116,29 @@ TEST(ArchivePrmTest, DarkGradientRaisesShadowAndEdgeRisk) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmTest, DetectsThinEdgeAlignedToCellBoundary) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+
+    for (uint32_t y = 0; y < source->height; ++y) {
+        for (uint32_t x = 0; x < source->width; ++x) {
+            source->y_buffer[(size_t)y * source->y_stride + x] = (x == 16) ? 255 : 0;
+        }
+    }
+
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(map.columns, 2);
+    EXPECT_GT(map.cells[0].edge_risk, 0);
+    EXPECT_GT(map.cells[1].edge_risk, 0);
+    EXPECT_GT(map.cells[0].texture_risk, 0);
+    EXPECT_GT(map.cells[1].texture_risk, 0);
+
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, CheckerboardRaisesTextureAndEdgeRisk) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

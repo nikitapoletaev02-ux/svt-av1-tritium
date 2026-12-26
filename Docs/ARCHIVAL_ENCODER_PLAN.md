@@ -944,3 +944,25 @@ Validation:
 - CMake registration and source structure reviewed statically.
 - GoogleTest has not been run. Human-rated source/degradation pairs have not been collected; no subjective calibration is claimed.
 - Full build, sanitizers, independent decode, memory/performance profiling remain pending.
+
+### P1.6 — Chroma excursion and spatial-edge PRM features
+
+**Code:** draft stacked PR [#11](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/11)
+**Branch:** `p1-6-chroma-spatial-prm`, based on P1.5.
+
+Implemented:
+- Store raw mean absolute U/V gradient and raw mean absolute deviation from neutral chroma code per PRM cell.
+- Compute U/V horizontal and vertical gradients with a one-chroma-sample halo across PRM cell boundaries.
+- Normalize chroma gradient and excursion using the active color range at native bit depth. Studio range uses the scaled neutral code 128 and nominal half-range 112; full range uses the midpoint and half of the exact full code span.
+- Compose provisional chroma risk as the maximum response from variance, spatial gradient, and neutral-code excursion; preserve the three raw measurements separately.
+- Add tests for uniform saturated chroma with zero within-cell variance, neutral chroma, chroma smoothing, and a chroma edge exactly on a PRM cell boundary.
+- Extend the calibration protocol with chroma excursion and spatial boundary changes.
+
+Interpretation limits:
+- This represents source chroma information, not chroma reconstruction error or a color-difference metric.
+- The max-of-components mapping is provisional and diagnostic-only. It does not change chroma QP or encoder decisions.
+- Human-rated saturated-color and chroma-boundary pairs remain required for calibration.
+
+Validation:
+- Static source review completed for range normalization and one-sample chroma halo.
+- Tests are registered but not run; full build, sanitizers, E2E, decoder checks, profiling, and subjective calibration remain pending.

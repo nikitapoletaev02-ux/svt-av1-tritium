@@ -49,6 +49,10 @@ typedef struct SvtAv1ArchivePrmCell {
     uint8_t  confidence; /* geometric confidence from sample coverage only */
     uint8_t  valid_features;
     uint8_t  reserved;
+    uint8_t  p10_luma; /* lower-tail luma normalized to 0..255 active range */
+    uint8_t  dark_pixel_fraction;
+    uint8_t  shadow_gradient;
+    uint16_t mean_abs_chroma_gradient; /* raw input code values */
 } SvtAv1ArchivePrmCell;
 
 typedef enum SvtAv1ArchivePrmAxis {

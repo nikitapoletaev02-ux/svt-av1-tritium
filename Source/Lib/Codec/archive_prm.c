@@ -40,6 +40,8 @@ typedef struct ArchivePrmFrameView {
     uint32_t        v_stride;
     uint32_t        visible_width;
     uint32_t        visible_height;
+    uint32_t        chroma_visible_width;
+    uint32_t        chroma_visible_height;
     uint8_t         bit_depth;
     uint8_t         color_range;
     uint32_t        luma_black_code;
@@ -103,7 +105,9 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
                                           uint32_t x1, uint32_t y1,
                                           SvtAv1ArchivePrmCell* cell) {
     uint64_t sum = 0, sum_sq = 0, gradient_sum = 0, laplacian_sum = 0;
-    uint32_t sample_count = 0, gradient_count = 0, laplacian_count = 0;
+    uint64_t shadow_gradient_sum = 0;
+    uint32_t sample_count = 0, gradient_count = 0, laplacian_count = 0, shadow_gradient_count = 0;
+    uint32_t luma_histogram[256] = {0};
 
     for (uint32_t y = y0; y < y1; ++y) {
         for (uint32_t x = x0; x < x1; ++x) {
@@ -111,18 +115,35 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
             sum += value;
             sum_sq += (uint64_t)value * value;
             ++sample_count;
+            const uint32_t normalized_value =
+                archive_prm_normalize_level(value, view->luma_black_code, view->luma_code_range);
+            ++luma_histogram[normalized_value];
 
             /* Include the neighbor across a 16x16 PRM cell boundary. */
             if (x + 1 < view->visible_width) {
                 const uint16_t right = archive_prm_load(view->y8, view->y16, view->y_stride, x + 1, y);
-                gradient_sum += archive_prm_abs_diff(value, right);
+                const uint32_t gradient = archive_prm_abs_diff(value, right);
+                gradient_sum += gradient;
                 ++gradient_count;
+                const uint32_t normalized_right =
+                    archive_prm_normalize_level(right, view->luma_black_code, view->luma_code_range);
+                if (normalized_value < 96 || normalized_right < 96) {
+                    shadow_gradient_sum += gradient;
+                    ++shadow_gradient_count;
+                }
             }
             /* Include the neighbor across a 16x16 PRM cell boundary. */
             if (y + 1 < view->visible_height) {
                 const uint16_t down = archive_prm_load(view->y8, view->y16, view->y_stride, x, y + 1);
-                gradient_sum += archive_prm_abs_diff(value, down);
+                const uint32_t gradient = archive_prm_abs_diff(value, down);
+                gradient_sum += gradient;
                 ++gradient_count;
+                const uint32_t normalized_down =
+                    archive_prm_normalize_level(down, view->luma_black_code, view->luma_code_range);
+                if (normalized_value < 96 || normalized_down < 96) {
+                    shadow_gradient_sum += gradient;
+                    ++shadow_gradient_count;
+                }
             }
 
             /* Use a one-pixel halo so edge responses survive PRM cell boundaries. */
@@ -162,9 +183,32 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     cell->edge_risk = archive_prm_clamp_risk((uint64_t)gradient8 * 8);
     cell->texture_risk = archive_prm_clamp_risk((uint64_t)laplacian8 * 12 + variance8 / 128);
 
-    const uint32_t shadow_darkness = mean8 < 96 ? (96 - mean8) * 255 / 96 : 0;
-    const uint32_t shadow_structure = cell->edge_risk;
-    cell->shadow_risk = (uint8_t)(shadow_darkness * shadow_structure / 255);
+    const uint32_t p10_rank = (sample_count * 10u + 99u) / 100u;
+    uint32_t dark_pixel_count = 0;
+    for (uint32_t value = 0; value < 96; ++value) {
+        dark_pixel_count += luma_histogram[value];
+    }
+    uint32_t cumulative = 0, p10_luma = 0;
+    for (uint32_t value = 0; value < 256; ++value) {
+        cumulative += luma_histogram[value];
+        if (cumulative >= p10_rank) {
+            p10_luma = value;
+            break;
+        }
+    }
+    const uint32_t dark_pixel_fraction = dark_pixel_count * 255 / sample_count;
+    const uint32_t shadow_gradient = shadow_gradient_count
+        ? archive_prm_normalize_activity(shadow_gradient_sum / shadow_gradient_count,
+                                         view->luma_code_range)
+        : 0;
+    const uint32_t shadow_gradient_risk = archive_prm_clamp_risk((uint64_t)shadow_gradient * 16);
+    const uint32_t p10_darkness = p10_luma < 96 ? (96 - p10_luma) * 255 / 96 : 0;
+
+    cell->p10_luma = (uint8_t)p10_luma;
+    cell->dark_pixel_fraction = (uint8_t)dark_pixel_fraction;
+    cell->shadow_gradient = (uint8_t)shadow_gradient_risk;
+    cell->shadow_risk = (uint8_t)(((uint64_t)p10_darkness * dark_pixel_fraction *
+                                   shadow_gradient_risk + 32512u) / 65025u);
     cell->confidence =
         (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
@@ -188,8 +232,8 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
     const uint32_t cy0 = y0 >> ss_y;
     const uint32_t cx1 = (x1 + ((1u << ss_x) - 1)) >> ss_x;
     const uint32_t cy1 = (y1 + ((1u << ss_y) - 1)) >> ss_y;
-    uint64_t sum_u = 0, sum_sq_u = 0, sum_v = 0, sum_sq_v = 0;
-    uint32_t count = 0;
+    uint64_t sum_u = 0, sum_sq_u = 0, sum_v = 0, sum_sq_v = 0, gradient_sum = 0;
+    uint32_t count = 0, gradient_count = 0;
 
     for (uint32_t y = cy0; y < cy1; ++y) {
         for (uint32_t x = cx0; x < cx1; ++x) {
@@ -200,6 +244,19 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
             sum_v += v;
             sum_sq_v += (uint64_t)v * v;
             ++count;
+
+            if (x + 1 < view->chroma_visible_width) {
+                const uint16_t right_u = archive_prm_load(view->u8, view->u16, view->u_stride, x + 1, y);
+                const uint16_t right_v = archive_prm_load(view->v8, view->v16, view->v_stride, x + 1, y);
+                gradient_sum += archive_prm_abs_diff(u, right_u) + archive_prm_abs_diff(v, right_v);
+                gradient_count += 2;
+            }
+            if (y + 1 < view->chroma_visible_height) {
+                const uint16_t down_u = archive_prm_load(view->u8, view->u16, view->u_stride, x, y + 1);
+                const uint16_t down_v = archive_prm_load(view->v8, view->v16, view->v_stride, x, y + 1);
+                gradient_sum += archive_prm_abs_diff(u, down_u) + archive_prm_abs_diff(v, down_v);
+                gradient_count += 2;
+            }
         }
     }
 
@@ -214,7 +271,16 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
 
     const uint32_t chroma_variance8 =
         archive_prm_normalize_variance(cell->chroma_variance, view->chroma_code_range);
-    cell->chroma_risk = archive_prm_clamp_risk(chroma_variance8 / 32);
+    const uint32_t mean_chroma_gradient =
+        gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
+    cell->mean_abs_chroma_gradient = mean_chroma_gradient > UINT16_MAX
+        ? UINT16_MAX
+        : (uint16_t)mean_chroma_gradient;
+    const uint32_t chroma_gradient8 =
+        archive_prm_normalize_activity(mean_chroma_gradient, view->chroma_code_range);
+    const uint32_t variance_risk = chroma_variance8 / 32;
+    const uint32_t edge_risk = chroma_gradient8 * 8;
+    cell->chroma_risk = archive_prm_clamp_risk(MAX(variance_risk, edge_risk));
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
 }
 
@@ -234,6 +300,10 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->v_stride = src->v_stride;
     view->visible_width = src->width;
     view->visible_height = src->height;
+    const uint32_t ss_x = src->color_format == EB_YUV444 ? 0 : 1;
+    const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
+    view->chroma_visible_width = (src->width + ss_x) >> ss_x;
+    view->chroma_visible_height = (src->height + ss_y) >> ss_y;
     view->bit_depth = (uint8_t)src->bit_depth;
     view->color_range = (uint8_t)metadata->color_range;
 

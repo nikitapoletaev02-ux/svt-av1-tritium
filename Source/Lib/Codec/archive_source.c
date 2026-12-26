@@ -63,8 +63,11 @@ EbErrorType svt_av1_archive_source_snapshot(const EbPictureBufferDesc* src,
             return EB_ErrorBadParameter;
         }
 
-        const uint32_t width = src->width >> (plane ? ss_x : 0);
-        const uint32_t height = src->height >> (plane ? ss_y : 0);
+        const uint32_t plane_ss_x = plane ? ss_x : 0;
+        const uint32_t plane_ss_y = plane ? ss_y : 0;
+        /* Chroma planes use ceil-divided dimensions for odd source sizes. */
+        const uint32_t width = (src->width + ((1u << plane_ss_x) - 1u)) >> plane_ss_x;
+        const uint32_t height = (src->height + ((1u << plane_ss_y) - 1u)) >> plane_ss_y;
         const size_t row_bytes = (size_t)width * bytes_per_sample;
         for (uint32_t y = 0; y < height; ++y) {
             memcpy(dst->buffer[plane] + (size_t)y * dst->stride[plane] * bytes_per_sample,

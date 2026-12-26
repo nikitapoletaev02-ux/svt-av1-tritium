@@ -892,7 +892,10 @@ Limits:
 - The history adds one quarter-resolution plane in 16-bit storage, in addition to the full-resolution per-PCS source snapshots.
 
 Validation:
-- Static lifecycle, lock, input-order, and picture-number checks completed.
+- Static lifecycle and lock review completed. An initial history update in PA was found unsafe because PA may finish pictures out of display order; it has been moved to the serialized PD reorder queue immediately after ordered POC assignment.
+- Added an out-of-order POC unit regression (10 → 12 → 11 → 13) that requires temporal validity to remain unset across gaps/out-of-order updates.
+- Added an E2E scenario with archival mode, five-way picture parallelism, reconstruction, and an independent AV1 decoder.
+- The PD error path releases the current PictureAnalysisResults wrapper before propagating a temporal-history failure.
 - A small Python numeric check confirms the synthetic +2-pixel translation maps to a zero residual in the intended test cell; this is not a C/C++ runtime test.
 - GoogleTest, full build, sanitizers, end-to-end decode, high-resolution memory profiling, and subjective calibration remain pending.
 

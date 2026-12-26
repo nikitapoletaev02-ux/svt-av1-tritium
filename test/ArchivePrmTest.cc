@@ -381,6 +381,72 @@ TEST(ArchivePrmTemporalTest, PictureNumberGapReprimesHistoryWithoutInventingRisk
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmColorRangeTest, NormalizesLumaUsingExplicitStudioAndFullRanges) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    const SvtAv1ArchivePrmMetadata full = {EB_CR_FULL_RANGE, true};
+    SvtAv1ArchivePrmMap studio_map = {};
+    SvtAv1ArchivePrmMap full_map = {};
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &studio_map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &full, &full_map), EB_ErrorNone);
+
+    EXPECT_EQ(studio_map.cells[0].mean_luma, 64);
+    EXPECT_EQ(full_map.cells[0].mean_luma, 64);
+    EXPECT_EQ(studio_map.cells[0].normalized_mean_luma, 56);
+    EXPECT_EQ(full_map.cells[0].normalized_mean_luma, 64);
+    EXPECT_EQ(studio_map.cells[0].sample_coverage, 255);
+    EXPECT_EQ(studio_map.cells[0].confidence, 255);
+    EXPECT_EQ(studio_map.source_color_range, EB_CR_STUDIO_RANGE);
+    EXPECT_EQ(full_map.source_color_range, EB_CR_FULL_RANGE);
+
+    SvtAv1ArchivePrmMap implicit_map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &implicit_map), EB_ErrorNone);
+    EXPECT_EQ(implicit_map.cells[0].normalized_mean_luma, 56);
+    EXPECT_EQ(implicit_map.cells[0].sample_coverage, 255);
+    EXPECT_EQ(implicit_map.cells[0].confidence, 224);
+    EXPECT_EQ(implicit_map.color_range_provided, 0);
+
+    destroy_map(&studio_map);
+    destroy_map(&full_map);
+    destroy_map(&implicit_map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmColorRangeTest, RangeChangeReprimesTemporalHistory) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    const SvtAv1ArchivePrmMetadata full = {EB_CR_FULL_RANGE, true};
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal_with_metadata(
+        source, &map, &history, 70, &studio), EB_ErrorNone);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &full, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal_with_metadata(
+        source, &map, &history, 71, &full), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &full, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal_with_metadata(
+        source, &map, &history, 72, &full), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, ReusesCellStorageForSameGeometry) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

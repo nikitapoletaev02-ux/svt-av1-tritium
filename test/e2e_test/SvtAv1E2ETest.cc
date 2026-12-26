@@ -850,6 +850,16 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
     settings.emplace_back("RoiMap16ImmutableSourceSnapshot", archival_snapshot,
                           roi_map_test_vectors, make_roi_map_events(16, 0));
 
+    EncSetting archival_full_range = archival_snapshot;
+    archival_full_range.emplace("ColorRange", "1");
+    settings.emplace_back("RoiMap16ImmutableSourceFullRange", archival_full_range,
+                          roi_map_test_vectors, make_roi_map_events(16, 0));
+
+    EncSetting archival_studio_range = archival_snapshot;
+    archival_studio_range.emplace("ColorRange", "0");
+    settings.emplace_back("RoiMap16ImmutableSourceStudioRange", archival_studio_range,
+                          roi_map_test_vectors, make_roi_map_events(16, 0));
+
     EncSetting roi_refresh = {
         {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
         {"RateControlMode", "0"}, {"QP", "24"}, {"EncoderMode", "7"},

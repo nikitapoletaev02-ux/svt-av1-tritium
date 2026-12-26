@@ -808,22 +808,20 @@ Static investigation confirmed in-place preprocessing paths:
 - Motion-compensated denoising writes the filtered picture back into `enhanced_pic`.
 - Temporal filtering replaces the center picture with filtered pixels. The existing `saved_src_pic` is allocated only for selected metric/chroma-grid/super-resolution cases and is not a universal source snapshot.
 
-Implemented:
-- Added an opt-in `archive_quality` API/configuration flag, default off.
-- Added per-PCS `archive_source_pic`, with allocation/reuse and cleanup tied to PictureParentControlSet lifetime.
-- Snapshot is taken at the start of Picture Analysis before MCD arrival, VMAF, film-grain denoise, and other in-place preprocessing.
-- Copy preserves native sample representation for all enabled Y/U/V planes, including high-bit-depth split bit-increment planes.
-- Added unit tests for 8-bit, split 10-bit, and refreshing/reusing snapshot storage.
-- Added an ROI E2E case that enables archival snapshot mode with independent decoding/reconstruction enabled.
+Initial P1.0 implementation (PR #5):
+- Added an opt-in `archive_quality` API/configuration flag and per-PCS `archive_source_pic`.
+- Captured the native-depth source before MCD, VMAF unsharp, film-grain denoise, and other in-place preprocessing.
+- Preserved all enabled Y/U/V planes and split high-bit-depth bit-increment planes.
+- Added 8-bit, split/packed 10-bit, storage-reuse unit coverage and an E2E snapshot case.
 
-Important memory limitation:
-- The snapshot belongs to each pooled PCS object and remains allocated while that object is reused. In the worst case, added memory can approach one input-sized frame buffer per object in the configured PCS pool, not just one per currently in-flight picture.
-- This can be substantial at 4K/8K and is why the option is default-off. A bounded snapshot pool/release point should be evaluated before making archival mode a routine production default.
+The original per-PCS full-frame retention was subsequently optimized in P1.8:
+- `archive_quality` now computes spatial PRM directly from the pristine input at Picture Analysis start and retains compact quarter-resolution native-depth luma samples for ordered temporal analysis.
+- Full `archive_source_pic` retention is now controlled separately by `archive_quality_preserve_source` / `archive-quality-preserve-source`, default off. It is reserved for a future post-decode quality guard.
+- This keeps the full-frame snapshot available when required, without imposing that memory cost on the ordinary PRM path.
 
 Validation:
 - Static ownership and call-order review completed.
-- Unit tests are registered but not executed; full C/C++ build, ASan/UBSan integration, E2E, and high-resolution memory profiling remain pending.
-- The immutable snapshot is a data foundation only; PRM consumers and post-decode guard are future work.
+- Snapshot and compact-temporal unit/E2E tests are registered but not run; full C/C++ build, ASan/UBSan integration, independent decoder checks, and high-resolution memory profiling remain pending.
 
 ### P1.1 — Source-derived multi-axis PRM features
 
@@ -986,10 +984,35 @@ Validation:
 - Static copy-boundary review against the SVT picture-buffer descriptor geometry completed.
 - Tests have not run; full build, GoogleTest, ASan/UBSan, E2E, odd-resolution memory profiling, and subjective calibration remain pending.
 
+### P1.8 — Compact temporal source retention and optional full-source snapshot
+
+**Code:** draft stacked PR [#14](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/14)  
+**Branch:** `p1-8-compact-prm-source-retention`, based on P1.7.
+
+Implemented:
+- Compute the spatial PRM directly from `enhanced_pic` at the beginning of Picture Analysis, before MCD/VMAF/denoise operations can change the source.
+- Capture quarter-resolution native-depth luma samples (one sample per 2×2 input region) into a reusable per-PCS buffer. Ordered PD temporal analysis consumes this compact buffer rather than a full YUV frame.
+- Keep the single previous-frame history in EncodeContext. The per-PCS current sample plane is reused with its PCS object.
+- Add `archive_quality_preserve_source` / CLI `archive-quality-preserve-source`. It implies `archive_quality` and retains the full immutable YUV source in each PCS only when explicitly requested for a future post-decode quality guard.
+- Default compact mode does not allocate/retain a full YUV source snapshot.
+- Preserve the P1.3 rule: temporal history is advanced only in ordered PD after display-order POC assignment; PA never updates shared history.
+- Add unit coverage for compact sample non-aliasing/reuse, split 10-bit native precision, odd 19×15 quarter-grid geometry, and temporal analysis from compact samples.
+- Add E2E coverage for both compact mode and explicit full-source-preservation mode.
+
+Memory model:
+- Compact sample storage per PCS is `2 × ceil(width/2) × ceil(height/2)` bytes, plus the small PRM map.
+- Full source retention remains substantially more expensive and can still approach one input-sized YUV frame per object in the PCS pool. The encoder warns when this opt-in mode is enabled.
+- No peak-memory or throughput improvement is claimed until profiling is run.
+
+Validation:
+- Static call-order, ownership, and error-path review completed.
+- Unit and E2E tests are registered but have not been built or run.
+- Full C/C++ build, GoogleTest, ASan/UBSan, independent decoder, high-resolution memory profiling, and subjective calibration remain pending.
+
 ### Cross-stage validation status (2026-12-26)
 
-- P1.0–P1.7 are represented by draft stacked PRs #5–#12. Their branch ancestry has been synchronized so each downstream branch includes the latest preceding branch head.
-- At the last GitHub status check, PR #5 and #6 were `mergeable=true / clean`. PR #7–#12 returned `mergeable=unknown`; that is not a conflict result and is not a successful mergeability check.
+- P1.0–P1.8 are represented by draft stacked PRs #5–#14. Their branch ancestry has been synchronized so each downstream branch includes the latest preceding branch head.
+- At the last GitHub status check before P1.8, PR #5 and #6 were `mergeable=true / clean`; PR #7–#12 returned `mergeable=unknown`. PR #14 was just opened and its mergeability has not yet been recalculated. `unknown` is neither a conflict result nor a successful mergeability check.
 - No `pull_request` GitHub Actions workflow runs were returned for the inspected P1 PR head commits. CI has not been shown to pass.
 - None of the new GoogleTest/E2E targets, full C/C++ builds, integrated ASan/UBSan, independent decoder checks, high-resolution memory profiles, or blinded subjective studies have been executed in the current environment.
 - Main remains unchanged. All P1 changes remain on feature branches and open draft PRs.

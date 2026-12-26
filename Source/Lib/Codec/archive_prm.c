@@ -410,6 +410,7 @@ static void archive_prm_history_store_current(const ArchivePrmFrameView* view,
     history->sample_width = (source->width + 1u) >> 1;
     history->sample_height = (source->height + 1u) >> 1;
     history->bit_depth = (uint8_t)source->bit_depth;
+    history->color_range = view->color_range;
 }
 
 static uint8_t archive_prm_temporal_cell_residual(const ArchivePrmFrameView* view,
@@ -460,8 +461,8 @@ static uint8_t archive_prm_temporal_cell_residual(const ArchivePrmFrameView* vie
         return 0;
     }
 
-    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
-    const uint32_t mean_diff_8bit = (best_sad / sample_count + scale / 2) / scale;
+    const uint32_t mean_diff_8bit = archive_prm_normalize_activity(
+        best_sad / sample_count, view->luma_code_range);
     /* Provisional mapping only: 2x normalized residual, no encoder action. */
     return archive_prm_clamp_risk((uint64_t)mean_diff_8bit * 2);
 }
@@ -476,13 +477,13 @@ void svt_av1_archive_prm_history_deinit(void** history_ptr) {
     *history_ptr = NULL;
 }
 
-EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* source,
-                                                 SvtAv1ArchivePrmMap* risk_map,
-                                                 void** history_ptr,
-                                                 uint64_t picture_number) {
+EbErrorType svt_av1_archive_prm_analyze_temporal_with_metadata(
+    const EbPictureBufferDesc* source, SvtAv1ArchivePrmMap* risk_map, void** history_ptr,
+    uint64_t picture_number, const SvtAv1ArchivePrmMetadata* metadata) {
     if (!source || !risk_map || !risk_map->cells || !history_ptr || !source->y_buffer ||
-        source->width == 0 || source->height == 0 || source->bit_depth < EB_EIGHT_BIT ||
-        source->bit_depth > EB_SIXTEEN_BIT) {
+        !metadata || source->width == 0 || source->height == 0 || source->bit_depth < EB_EIGHT_BIT ||
+        source->bit_depth > EB_SIXTEEN_BIT ||
+        (metadata->color_range != EB_CR_STUDIO_RANGE && metadata->color_range != EB_CR_FULL_RANGE)) {
         return EB_ErrorBadParameter;
     }
 
@@ -514,6 +515,7 @@ EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* sour
 
     const bool layout_matches = history->samples && history->width == source->width &&
         history->height == source->height && history->bit_depth == source->bit_depth &&
+        history->color_range == (uint8_t)metadata->color_range &&
         history->sample_width == sample_width && history->sample_height == sample_height;
     if (!layout_matches) {
         uint16_t* new_samples = NULL;
@@ -527,7 +529,7 @@ EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* sour
 
     ArchivePrmFrameView view;
     uint16_t* scratch = NULL;
-    const EbErrorType view_err = archive_prm_prepare_view(source, &view, &scratch);
+    const EbErrorType view_err = archive_prm_prepare_view(source, metadata, &view, &scratch);
     if (view_err != EB_ErrorNone) {
         return view_err;
     }
@@ -560,10 +562,13 @@ EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* sour
     return EB_ErrorNone;
 }
 
-EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
-                                        SvtAv1ArchivePrmMap* risk_map) {
-    if (!source || !risk_map || !source->y_buffer || source->width == 0 || source->height == 0 ||
-        source->bit_depth < EB_EIGHT_BIT || source->bit_depth > EB_SIXTEEN_BIT) {
+EbErrorType svt_av1_archive_prm_analyze_with_metadata(
+    const EbPictureBufferDesc* source, const SvtAv1ArchivePrmMetadata* metadata,
+    SvtAv1ArchivePrmMap* risk_map) {
+    if (!source || !risk_map || !source->y_buffer || !metadata ||
+        source->width == 0 || source->height == 0 || source->bit_depth < EB_EIGHT_BIT ||
+        source->bit_depth > EB_SIXTEEN_BIT ||
+        (metadata->color_range != EB_CR_STUDIO_RANGE && metadata->color_range != EB_CR_FULL_RANGE)) {
         return EB_ErrorBadParameter;
     }
     memset(&risk_map->summary, 0, sizeof(risk_map->summary));
@@ -586,7 +591,7 @@ EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
 
     ArchivePrmFrameView view;
     uint16_t* scratch = NULL;
-    const EbErrorType view_err = archive_prm_prepare_view(source, &view, &scratch);
+    const EbErrorType view_err = archive_prm_prepare_view(source, metadata, &view, &scratch);
     if (view_err != EB_ErrorNone) {
         return view_err;
     }
@@ -609,9 +614,32 @@ EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
     risk_map->cell_size = SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
     risk_map->columns = (uint16_t)columns;
     risk_map->rows = (uint16_t)rows;
+    risk_map->source_color_range = (uint8_t)metadata->color_range;
+    risk_map->color_range_provided = metadata->color_range_provided ? 1 : 0;
     svt_av1_archive_prm_summarize(risk_map, &risk_map->summary);
     if (scratch) {
         EB_FREE_ARRAY(scratch);
     }
     return EB_ErrorNone;
+}
+
+EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
+                                        SvtAv1ArchivePrmMap* risk_map) {
+    const SvtAv1ArchivePrmMetadata default_metadata = {EB_CR_STUDIO_RANGE, false};
+    return svt_av1_archive_prm_analyze_with_metadata(source, &default_metadata, risk_map);
+}
+
+EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* source,
+                                                 SvtAv1ArchivePrmMap* risk_map,
+                                                 void** history,
+                                                 uint64_t picture_number) {
+    if (!risk_map) {
+        return EB_ErrorBadParameter;
+    }
+    const SvtAv1ArchivePrmMetadata metadata = {
+        (EbColorRange)risk_map->source_color_range,
+        risk_map->color_range_provided != 0
+    };
+    return svt_av1_archive_prm_analyze_temporal_with_metadata(
+        source, risk_map, history, picture_number, &metadata);
 }

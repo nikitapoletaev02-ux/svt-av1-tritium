@@ -445,6 +445,32 @@ TEST(ArchivePrmColorRangeTest, RangeChangeReprimesTemporalHistory) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmBoundaryTest, EdgeAndLaplacianSurviveExactCellBoundary) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+
+    for (uint32_t y = 0; y < source->height; ++y) {
+        for (uint32_t x = 0; x < source->width; ++x) {
+            source->y_buffer[(size_t)y * source->y_stride + x] = x < 16 ? 0 : 255;
+        }
+    }
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    ASSERT_EQ(map.columns, 2);
+    ASSERT_EQ(map.rows, 2);
+
+    // Cell 0 owns the horizontal gradient crossing its right edge.
+    EXPECT_GT(map.cells[0].edge_risk, 0);
+    // Cell 1's first column sees the left neighbor across the cell boundary.
+    EXPECT_GT(map.cells[1].texture_risk, 0);
+
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, ReusesCellStorageForSameGeometry) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);

@@ -2074,31 +2074,49 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
 
     pcs->is_luma_dominant_input = false;
 
-    // The input descriptor aliases the caller-provided frame. Preserve an
-    // immutable native-depth copy before any preprocessing can modify it.
+    // The input descriptor aliases the caller-provided frame. Extract all
+    // source-derived features before any preprocessing can modify it.
     pcs->enhanced_unscaled_pic = pcs->enhanced_pic;
     if (pcs->scs->static_config.archive_quality && !pcs->is_overlay) {
-        const EbErrorType snapshot_err =
-            svt_av1_archive_source_snapshot(pcs->enhanced_pic, &pcs->archive_source_pic);
-        if (snapshot_err != EB_ErrorNone) {
-            SVT_ERROR("Unable to preserve immutable archival source frame\n");
-            svt_release_object(in_results_wrapper_ptr);
-            return snapshot_err;
-        }
         const SvtAv1ArchivePrmMetadata prm_metadata = {
             pcs->scs->static_config.color_range,
             pcs->scs->static_config.color_range_provided
         };
+
+        if (pcs->scs->static_config.archive_quality_preserve_source) {
+            const EbErrorType snapshot_err =
+                svt_av1_archive_source_snapshot(pcs->enhanced_pic, &pcs->archive_source_pic);
+            if (snapshot_err != EB_ErrorNone) {
+                SVT_ERROR("Unable to preserve immutable archival source frame\n");
+                svt_release_object(in_results_wrapper_ptr);
+                return snapshot_err;
+            }
+        } else {
+            // A full YUV snapshot is reserved for a future post-decode guard.
+            // Spatial/temporal PRM use the original input now and compact
+            // quarter-resolution samples thereafter.
+            EB_DELETE(pcs->archive_source_pic);
+        }
+
         const EbErrorType prm_err = svt_av1_archive_prm_analyze_with_metadata(
-            pcs->archive_source_pic, &prm_metadata, &pcs->archive_prm);
+            pcs->enhanced_pic, &prm_metadata, &pcs->archive_prm);
         if (prm_err != EB_ErrorNone) {
             SVT_ERROR("Unable to build archival perceptual risk map\n");
             svt_release_object(in_results_wrapper_ptr);
             return prm_err;
         }
+
+        const EbErrorType sample_err = svt_av1_archive_prm_prepare_temporal_samples(
+            pcs->enhanced_pic, &prm_metadata, &pcs->archive_prm_temporal_samples);
+        if (sample_err != EB_ErrorNone) {
+            SVT_ERROR("Unable to prepare compact archival temporal samples\n");
+            svt_release_object(in_results_wrapper_ptr);
+            return sample_err;
+        }
     } else {
         EB_DELETE(pcs->archive_source_pic);
         svt_av1_archive_prm_deinit(&pcs->archive_prm);
+        svt_av1_archive_prm_temporal_samples_deinit(&pcs->archive_prm_temporal_samples);
     }
 
     EbObjectWrapper*         work_wrapper[SVT_MCD_MAX_EMITTED];

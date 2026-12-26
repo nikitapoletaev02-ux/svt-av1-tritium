@@ -399,7 +399,6 @@ TEST(ArchivePrmColorRangeTest, NormalizesLumaUsingExplicitStudioAndFullRanges) {
     EXPECT_EQ(full_map.cells[0].mean_luma, 64);
     EXPECT_EQ(studio_map.cells[0].normalized_mean_luma, 56);
     EXPECT_EQ(full_map.cells[0].normalized_mean_luma, 64);
-    EXPECT_EQ(studio_map.cells[0].sample_coverage, 255);
     EXPECT_EQ(studio_map.cells[0].confidence, 255);
     EXPECT_EQ(studio_map.source_color_range, EB_CR_STUDIO_RANGE);
     EXPECT_EQ(full_map.source_color_range, EB_CR_FULL_RANGE);
@@ -407,8 +406,7 @@ TEST(ArchivePrmColorRangeTest, NormalizesLumaUsingExplicitStudioAndFullRanges) {
     SvtAv1ArchivePrmMap implicit_map = {};
     ASSERT_EQ(svt_av1_archive_prm_analyze(source, &implicit_map), EB_ErrorNone);
     EXPECT_EQ(implicit_map.cells[0].normalized_mean_luma, 56);
-    EXPECT_EQ(implicit_map.cells[0].sample_coverage, 255);
-    EXPECT_EQ(implicit_map.cells[0].confidence, 224);
+    EXPECT_EQ(implicit_map.cells[0].confidence, 255);
     EXPECT_EQ(implicit_map.color_range_provided, 0);
 
     destroy_map(&studio_map);

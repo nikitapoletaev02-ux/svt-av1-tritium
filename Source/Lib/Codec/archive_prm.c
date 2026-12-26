@@ -160,10 +160,8 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     const uint32_t shadow_darkness = mean8 < 96 ? (96 - mean8) * 255 / 96 : 0;
     const uint32_t shadow_structure = cell->edge_risk;
     cell->shadow_risk = (uint8_t)(shadow_darkness * shadow_structure / 255);
-    cell->sample_coverage =
+    cell->confidence =
         (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
-    cell->confidence = (uint8_t)(cell->sample_coverage *
-        (view->color_range_provided ? 255u : 224u) / 255u);
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
         SVT_AV1_ARCHIVE_PRM_EDGE_VALID | SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID |
         SVT_AV1_ARCHIVE_PRM_SHADOW_VALID;

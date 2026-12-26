@@ -38,7 +38,7 @@ typedef struct SvtAv1ArchivePrmCell {
     uint16_t mean_abs_gradient;
     uint16_t mean_abs_laplacian;
     uint8_t  normalized_mean_luma; /* normalized to 0..255 active luma range */
-    uint8_t  sample_coverage; /* percentage of the nominal 16x16 cell covered */
+    uint8_t  reserved0;
     uint32_t luma_variance;
     uint32_t chroma_variance;
     uint8_t  shadow_risk;
@@ -46,7 +46,7 @@ typedef struct SvtAv1ArchivePrmCell {
     uint8_t  edge_risk;
     uint8_t  chroma_risk;
     uint8_t  temporal_risk;
-    uint8_t  confidence; /* also reduced when source color-range metadata is implicit */
+    uint8_t  confidence; /* geometric confidence from sample coverage only */
     uint8_t  valid_features;
     uint8_t  reserved;
 } SvtAv1ArchivePrmCell;

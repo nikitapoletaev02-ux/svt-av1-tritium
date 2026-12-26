@@ -911,6 +911,7 @@ Implemented:
 - Re-prime temporal history when the actual color-range value changes. The temporal function rejects metadata that differs from the spatial PRM map.
 - Add tests for explicit studio/full normalization, implicit default metadata, and temporal re-prime on range changes.
 - Add E2E cases that set `ColorRange=full` and `ColorRange=studio` with archival snapshot enabled.
+- Extend luma gradient and Laplacian neighborhoods across 16×16 PRM cell borders with a one-pixel halo; add a synthetic hard-edge regression exactly on the cell boundary.
 
 Interpretation:
 - The analyzer uses the configured range; it does not infer full/studio range from pixels. When not explicitly supplied, the default studio range is used and the map records that it was implicit.
@@ -921,3 +922,25 @@ Validation:
 - Static API/config propagation and exact code-range arithmetic review completed.
 - PR #9 currently reports mergeable/clean; GitHub Actions returned no workflow runs for the draft head.
 - Unit tests and E2E range cases are registered but not executed. Full build, sanitizers, independent decoder, memory/performance profiling, and subjective calibration remain pending.
+
+### P1.5 — PRM feature sensitivity corpus and calibration protocol
+
+**Code:** draft stacked PR [#10](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/10)
+**Branch:** `p1-5-prm-sensitivity-corpus`, based on P1.4.
+
+Implemented:
+- Add deterministic sensitivity tests using paired synthetic source/degraded frames.
+- Verify that removal of high-frequency luma texture lowers texture and edge summaries.
+- Verify that quantizing a smooth dark gradient into visible bands raises texture response while retaining a shadow response.
+- Verify that smoothing chroma spatial variation reduces the chroma summary.
+- Add `Docs/PRM_CALIBRATION_PROTOCOL.md` covering implementation freeze, paired source/degradation corpora, blinded A/B judgments, axis-specific calibration, held-out validation, reproducibility manifests, and acceptance gates.
+
+Limits:
+- The synthetic tests check feature direction only; they do not establish human visibility thresholds.
+- No numeric risk threshold, per-axis quality limit, or QUALITY-to-QP mapping is introduced.
+- The PRM remains diagnostic; no encoder tool or bit allocation decision is modified.
+
+Validation:
+- CMake registration and source structure reviewed statically.
+- GoogleTest has not been run. Human-rated source/degradation pairs have not been collected; no subjective calibration is claimed.
+- Full build, sanitizers, independent decode, memory/performance profiling remain pending.

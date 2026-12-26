@@ -13,6 +13,20 @@
 #include "object.h"
 #include "pic_operators.h"
 
+typedef struct ArchivePrmHistory {
+    uint32_t width;
+    uint32_t height;
+    uint32_t sample_width;
+    uint32_t sample_height;
+    uint8_t  bit_depth;
+    bool     valid;
+    uint64_t picture_number;
+    uint16_t* samples;
+} ArchivePrmHistory;
+
+/* Search +/- two half-resolution samples (four source pixels) per axis. */
+#define ARCHIVE_PRM_TEMPORAL_SEARCH_RADIUS 2
+
 typedef struct ArchivePrmFrameView {
     const uint8_t*  y8;
     const uint8_t*  u8;
@@ -317,6 +331,167 @@ void svt_av1_archive_prm_deinit(SvtAv1ArchivePrmMap* risk_map) {
     }
     EB_FREE_ARRAY(risk_map->cells);
     memset(risk_map, 0, sizeof(*risk_map));
+}
+
+static uint16_t archive_prm_load_native(const ArchivePrmFrameView* view,
+                                         uint32_t x, uint32_t y) {
+    return archive_prm_load(view->y8, view->y16, view->y_stride, x, y);
+}
+
+static void archive_prm_history_store_current(const ArchivePrmFrameView* view,
+                                              const EbPictureBufferDesc* source,
+                                              ArchivePrmHistory* history) {
+    for (uint32_t y = 0; y < history->sample_height; ++y) {
+        const uint32_t source_y = y * 2;
+        for (uint32_t x = 0; x < history->sample_width; ++x) {
+            const uint32_t source_x = x * 2;
+            history->samples[(size_t)y * history->sample_width + x] =
+                archive_prm_load_native(view, source_x, source_y);
+        }
+    }
+    history->width = source->width;
+    history->height = source->height;
+    history->sample_width = (source->width + 1u) >> 1;
+    history->sample_height = (source->height + 1u) >> 1;
+    history->bit_depth = (uint8_t)source->bit_depth;
+}
+
+static uint8_t archive_prm_temporal_cell_residual(const ArchivePrmFrameView* view,
+                                                  const ArchivePrmHistory* history,
+                                                  uint32_t x0, uint32_t y0,
+                                                  uint32_t x1, uint32_t y1) {
+    const uint32_t sx0 = x0 >> 1;
+    const uint32_t sy0 = y0 >> 1;
+    const uint32_t sx1 = (x1 + 1u) >> 1;
+    const uint32_t sy1 = (y1 + 1u) >> 1;
+    const uint32_t block_width = sx1 - sx0;
+    const uint32_t block_height = sy1 - sy0;
+    const uint32_t sample_count = block_width * block_height;
+    if (!sample_count) {
+        return 0;
+    }
+
+    uint32_t best_sad = UINT32_MAX;
+    for (int32_t dy = -ARCHIVE_PRM_TEMPORAL_SEARCH_RADIUS;
+         dy <= ARCHIVE_PRM_TEMPORAL_SEARCH_RADIUS; ++dy) {
+        for (int32_t dx = -ARCHIVE_PRM_TEMPORAL_SEARCH_RADIUS;
+             dx <= ARCHIVE_PRM_TEMPORAL_SEARCH_RADIUS; ++dx) {
+            const int32_t candidate_x = (int32_t)sx0 + dx;
+            const int32_t candidate_y = (int32_t)sy0 + dy;
+            if (candidate_x < 0 || candidate_y < 0 ||
+                (uint64_t)candidate_x + block_width > history->sample_width ||
+                (uint64_t)candidate_y + block_height > history->sample_height) {
+                continue;
+            }
+
+            uint32_t sad = 0;
+            for (uint32_t by = 0; by < block_height; ++by) {
+                for (uint32_t bx = 0; bx < block_width; ++bx) {
+                    const uint16_t current = archive_prm_load_native(
+                        view, (sx0 + bx) * 2, (sy0 + by) * 2);
+                    const uint16_t previous = history->samples[
+                        (size_t)(candidate_y + by) * history->sample_width + candidate_x + bx];
+                    sad += archive_prm_abs_diff(current, previous);
+                }
+            }
+            if (sad < best_sad) {
+                best_sad = sad;
+            }
+        }
+    }
+
+    if (best_sad == UINT32_MAX) {
+        return 0;
+    }
+
+    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
+    const uint32_t mean_diff_8bit = (best_sad / sample_count + scale / 2) / scale;
+    /* Provisional mapping only: 2x normalized residual, no encoder action. */
+    return archive_prm_clamp_risk((uint64_t)mean_diff_8bit * 2);
+}
+
+void svt_av1_archive_prm_history_deinit(void** history_ptr) {
+    if (!history_ptr || !*history_ptr) {
+        return;
+    }
+    ArchivePrmHistory* history = (ArchivePrmHistory*)*history_ptr;
+    EB_FREE_ARRAY(history->samples);
+    EB_FREE(history);
+    *history_ptr = NULL;
+}
+
+EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* source,
+                                                 SvtAv1ArchivePrmMap* risk_map,
+                                                 void** history_ptr,
+                                                 uint64_t picture_number) {
+    if (!source || !risk_map || !risk_map->cells || !history_ptr ||
+        risk_map->columns == 0 || risk_map->rows == 0) {
+        return EB_ErrorBadParameter;
+    }
+
+    ArchivePrmHistory* history = (ArchivePrmHistory*)*history_ptr;
+    if (!history) {
+        EB_MALLOC_OBJECT(history);
+        memset(history, 0, sizeof(*history));
+        *history_ptr = history;
+    }
+
+    const uint32_t sample_width = (source->width + 1u) >> 1;
+    const uint32_t sample_height = (source->height + 1u) >> 1;
+    if (sample_width && sample_height > SIZE_MAX / sample_width) {
+        return EB_ErrorInsufficientResources;
+    }
+    const size_t sample_count = (size_t)sample_width * sample_height;
+    if (sample_count > SIZE_MAX / sizeof(uint16_t)) {
+        return EB_ErrorInsufficientResources;
+    }
+
+    const bool layout_matches = history->samples && history->width == source->width &&
+        history->height == source->height && history->bit_depth == source->bit_depth &&
+        history->sample_width == sample_width && history->sample_height == sample_height;
+    if (!layout_matches) {
+        uint16_t* new_samples = NULL;
+        EB_MALLOC_ARRAY(new_samples, sample_count);
+        EB_FREE_ARRAY(history->samples);
+        history->samples = new_samples;
+        history->sample_width = sample_width;
+        history->sample_height = sample_height;
+        history->valid = false;
+    }
+
+    ArchivePrmFrameView view;
+    uint16_t* scratch = NULL;
+    const EbErrorType view_err = archive_prm_prepare_view(source, &view, &scratch);
+    if (view_err != EB_ErrorNone) {
+        return view_err;
+    }
+
+    const bool consecutive = layout_matches && history->valid &&
+        history->picture_number != UINT64_MAX && picture_number == history->picture_number + 1;
+    if (consecutive) {
+        for (uint32_t row = 0; row < risk_map->rows; ++row) {
+            const uint32_t y0 = row * SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+            const uint32_t y1 = MIN(y0 + SVT_AV1_ARCHIVE_PRM_CELL_SIZE, source->height);
+            for (uint32_t col = 0; col < risk_map->columns; ++col) {
+                const uint32_t x0 = col * SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+                const uint32_t x1 = MIN(x0 + SVT_AV1_ARCHIVE_PRM_CELL_SIZE, source->width);
+                SvtAv1ArchivePrmCell* cell = &risk_map->cells[row * risk_map->columns + col];
+                cell->temporal_risk = archive_prm_temporal_cell_residual(
+                    &view, history, x0, y0, x1, y1);
+                cell->valid_features |= SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID;
+            }
+        }
+    }
+
+    archive_prm_history_store_current(&view, source, history);
+    history->picture_number = picture_number;
+    history->valid = true;
+
+    if (scratch) {
+        EB_FREE_ARRAY(scratch);
+    }
+    svt_av1_archive_prm_summarize(risk_map, &risk_map->summary);
+    return EB_ErrorNone;
 }
 
 EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,

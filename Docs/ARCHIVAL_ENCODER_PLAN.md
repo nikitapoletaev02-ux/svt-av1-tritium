@@ -990,29 +990,30 @@ Validation:
 **Branch:** `p1-8-compact-prm-source-retention`, based on P1.7.
 
 Implemented:
-- Compute the spatial PRM directly from `enhanced_pic` at the beginning of Picture Analysis, before MCD/VMAF/denoise operations can change the source.
+- Compute spatial PRM directly from `enhanced_pic` at the beginning of Picture Analysis, before MCD/VMAF/denoise operations can modify the source.
 - Capture quarter-resolution native-depth luma samples (one sample per 2×2 input region) into a reusable per-PCS buffer. Ordered PD temporal analysis consumes this compact buffer rather than a full YUV frame.
 - Keep the single previous-frame history in EncodeContext. The per-PCS current sample plane is reused with its PCS object.
 - Add `archive_quality_preserve_source` / CLI `archive-quality-preserve-source`. It implies `archive_quality` and retains the full immutable YUV source in each PCS only when explicitly requested for a future post-decode quality guard.
-- Default compact mode does not allocate/retain a full YUV source snapshot.
+- Default compact mode does not allocate or retain a full YUV source snapshot.
 - Preserve the P1.3 rule: temporal history is advanced only in ordered PD after display-order POC assignment; PA never updates shared history.
-- Add unit coverage for compact sample non-aliasing/reuse, split 10-bit native precision, odd 19×15 quarter-grid geometry, and temporal analysis from compact samples.
+- Add unit coverage for compact sample non-aliasing/reuse, split and packed 10-bit native precision, odd 19×15 quarter-grid geometry, and temporal analysis from compact samples.
 - Add E2E coverage for both compact mode and explicit full-source-preservation mode.
 
 Memory model:
-- Compact sample storage per PCS is `2 × ceil(width/2) × ceil(height/2)` bytes, plus the small PRM map.
-- Full source retention remains substantially more expensive and can still approach one input-sized YUV frame per object in the PCS pool. The encoder warns when this opt-in mode is enabled.
-- No peak-memory or throughput improvement is claimed until profiling is run.
+- Compact sample storage per PCS is `2 × ceil(width/2) × ceil(height/2)` bytes, plus the small PRM cell map. This is one quarter of a full-resolution 16-bit luma plane's storage.
+- Full source retention remains substantially more expensive and can approach one native-depth YUV input frame per object in the PCS pool. The encoder warns when this opt-in mode is enabled.
+- No measured peak-memory or throughput reduction is claimed until profiling is run.
 
 Validation:
 - Static call-order, ownership, and error-path review completed.
 - Unit and E2E tests are registered but have not been built or run.
 - Full C/C++ build, GoogleTest, ASan/UBSan, independent decoder, high-resolution memory profiling, and subjective calibration remain pending.
 
+
 ### Cross-stage validation status (2026-12-26)
 
 - P1.0–P1.8 are represented by draft stacked PRs #5–#14. Their branch ancestry has been synchronized so each downstream branch includes the latest preceding branch head.
-- At the last GitHub status check before P1.8, PR #5 and #6 were `mergeable=true / clean`; PR #7–#12 returned `mergeable=unknown`. PR #14 was just opened and its mergeability has not yet been recalculated. `unknown` is neither a conflict result nor a successful mergeability check.
+- At the last GitHub status check, PR #5 and #6 were `mergeable=true / clean`; PR #7–#12 returned `mergeable=unknown`. PR #14 returned `mergeable=true / clean` before the final packed-10-bit test commit; its updated head should be rechecked. `unknown` is neither a conflict result nor a successful mergeability check.
 - No `pull_request` GitHub Actions workflow runs were returned for the inspected P1 PR head commits. CI has not been shown to pass.
 - None of the new GoogleTest/E2E targets, full C/C++ builds, integrated ASan/UBSan, independent decoder checks, high-resolution memory profiles, or blinded subjective studies have been executed in the current environment.
 - Main remains unchanged. All P1 changes remain on feature branches and open draft PRs.

@@ -1,0 +1,362 @@
+/*
+ * Copyright (c) 2026 SVT-AV1-Tritium contributors.
+ *
+ * This source code is subject to the terms of the BSD 2 Clause License and
+ * the Alliance for Open Media Patent License 1.0.
+ */
+
+#include "archive_prm.h"
+
+#include <limits.h>
+#include <string.h>
+
+#include "object.h"
+#include "pic_operators.h"
+
+typedef struct ArchivePrmFrameView {
+    const uint8_t*  y8;
+    const uint8_t*  u8;
+    const uint8_t*  v8;
+    const uint16_t* y16;
+    const uint16_t* u16;
+    const uint16_t* v16;
+    uint32_t        y_stride;
+    uint32_t        u_stride;
+    uint32_t        v_stride;
+    uint32_t        width;
+    uint32_t        height;
+    uint8_t         bit_depth;
+} ArchivePrmFrameView;
+
+static uint16_t archive_prm_load(const uint8_t* p8, const uint16_t* p16,
+                                 uint32_t stride, uint32_t x, uint32_t y) {
+    return p16 ? p16[(size_t)y * stride + x] : p8[(size_t)y * stride + x];
+}
+
+static uint8_t archive_prm_clamp_risk(uint64_t value) {
+    return (uint8_t)(value > 255 ? 255 : value);
+}
+
+static uint32_t archive_prm_abs_diff(uint16_t a, uint16_t b) {
+    return a > b ? (uint32_t)(a - b) : (uint32_t)(b - a);
+}
+
+static uint32_t archive_prm_variance(const uint64_t sum, const uint64_t sum_sq, uint32_t count) {
+    if (!count) {
+        return 0;
+    }
+    const uint64_t mean = sum / count;
+    const uint64_t mean_sq = sum_sq / count;
+    const uint64_t variance = mean_sq > mean * mean ? mean_sq - mean * mean : 0;
+    return variance > UINT32_MAX ? UINT32_MAX : (uint32_t)variance;
+}
+
+static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
+                                          uint32_t x0, uint32_t y0,
+                                          uint32_t x1, uint32_t y1,
+                                          SvtAv1ArchivePrmCell* cell) {
+    uint64_t sum = 0, sum_sq = 0, gradient_sum = 0, laplacian_sum = 0;
+    uint64_t shadow_gradient_sum = 0;
+    uint32_t sample_count = 0, gradient_count = 0, laplacian_count = 0, shadow_gradient_count = 0;
+    uint32_t luma_histogram[256] = {0};
+    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
+    const uint32_t dark_threshold = 96u * scale;
+
+    for (uint32_t y = y0; y < y1; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            const uint16_t value = archive_prm_load(view->y8, view->y16, view->y_stride, x, y);
+            sum += value;
+            sum_sq += (uint64_t)value * value;
+            ++sample_count;
+            ++luma_histogram[value / scale];
+
+            /*
+             * Assign each edge/laplacian sample to the cell containing its
+             * center pixel, but allow the neighborhood to cross cell borders.
+             * Otherwise a one-pixel line aligned to a 16x16 boundary can be
+             * invisible to both adjacent cells.
+             */
+            if (x + 1 < view->width) {
+                const uint16_t right = archive_prm_load(view->y8, view->y16, view->y_stride, x + 1, y);
+                const uint32_t gradient = archive_prm_abs_diff(value, right);
+                gradient_sum += gradient;
+                ++gradient_count;
+                if (value < dark_threshold || right < dark_threshold) {
+                    shadow_gradient_sum += gradient;
+                    ++shadow_gradient_count;
+                }
+            }
+            if (y + 1 < view->height) {
+                const uint16_t down = archive_prm_load(view->y8, view->y16, view->y_stride, x, y + 1);
+                const uint32_t gradient = archive_prm_abs_diff(value, down);
+                gradient_sum += gradient;
+                ++gradient_count;
+                if (value < dark_threshold || down < dark_threshold) {
+                    shadow_gradient_sum += gradient;
+                    ++shadow_gradient_count;
+                }
+            }
+
+            if (x > 0 && x + 1 < view->width && y > 0 && y + 1 < view->height) {
+                const uint16_t left  = archive_prm_load(view->y8, view->y16, view->y_stride, x - 1, y);
+                const uint16_t right = archive_prm_load(view->y8, view->y16, view->y_stride, x + 1, y);
+                const uint16_t up    = archive_prm_load(view->y8, view->y16, view->y_stride, x, y - 1);
+                const uint16_t down  = archive_prm_load(view->y8, view->y16, view->y_stride, x, y + 1);
+                const int32_t laplacian = (int32_t)(4u * value) - left - right - up - down;
+                laplacian_sum += (uint32_t)(laplacian < 0 ? -laplacian : laplacian);
+                ++laplacian_count;
+            }
+        }
+    }
+
+    if (!sample_count) {
+        return;
+    }
+
+    const uint32_t mean = (uint32_t)(sum / sample_count);
+    const uint32_t variance = archive_prm_variance(sum, sum_sq, sample_count);
+    const uint32_t mean_gradient = gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
+    const uint32_t mean_laplacian = laplacian_count ? (uint32_t)(laplacian_sum / laplacian_count) : 0;
+    const uint32_t mean8 = mean / scale;
+    const uint32_t variance8 = variance / (scale * scale);
+    const uint32_t gradient8 = mean_gradient / scale;
+    const uint32_t laplacian8 = mean_laplacian / scale;
+
+    cell->mean_luma = mean > UINT16_MAX ? UINT16_MAX : (uint16_t)mean;
+    cell->luma_variance = variance;
+    cell->mean_abs_gradient = mean_gradient > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_gradient;
+    cell->mean_abs_laplacian = mean_laplacian > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_laplacian;
+
+    cell->edge_risk = archive_prm_clamp_risk((uint64_t)gradient8 * 8);
+    cell->texture_risk = archive_prm_clamp_risk((uint64_t)laplacian8 * 12 + variance8 / 128);
+
+    const uint32_t p10_rank = (sample_count * 10u + 99u) / 100u;
+    uint32_t dark_pixel_count = 0;
+    for (uint32_t value = 0; value < 96; ++value) {
+        dark_pixel_count += luma_histogram[value];
+    }
+    uint32_t cumulative = 0, p10_luma = 0;
+    for (uint32_t value = 0; value < 256; ++value) {
+        cumulative += luma_histogram[value];
+        if (cumulative >= p10_rank) {
+            p10_luma = value;
+            break;
+        }
+    }
+    const uint32_t dark_pixel_fraction = dark_pixel_count * 255 / sample_count;
+    const uint32_t shadow_gradient = shadow_gradient_count
+        ? (uint32_t)(shadow_gradient_sum / shadow_gradient_count) / scale
+        : 0;
+    const uint32_t shadow_gradient_risk = archive_prm_clamp_risk((uint64_t)shadow_gradient * 16);
+    const uint32_t p10_darkness = p10_luma < 96 ? (96 - p10_luma) * 255 / 96 : 0;
+
+    cell->p10_luma = (uint8_t)p10_luma;
+    cell->dark_pixel_fraction = (uint8_t)dark_pixel_fraction;
+    cell->shadow_gradient = (uint8_t)shadow_gradient_risk;
+    cell->shadow_risk = (uint8_t)(((uint64_t)p10_darkness * dark_pixel_fraction *
+                                   shadow_gradient_risk + 32512u) / 65025u);
+    cell->confidence = (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
+    cell->valid_features |= SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
+        SVT_AV1_ARCHIVE_PRM_EDGE_VALID | SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID;
+}
+
+static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
+                                            uint32_t ss_x, uint32_t ss_y,
+                                            uint32_t x0, uint32_t y0,
+                                            uint32_t x1, uint32_t y1,
+                                            SvtAv1ArchivePrmCell* cell) {
+    if (!view->u8 && !view->u16) {
+        return;
+    }
+    if (!view->v8 && !view->v16) {
+        return;
+    }
+
+    const uint32_t cx0 = x0 >> ss_x;
+    const uint32_t cy0 = y0 >> ss_y;
+    const uint32_t cx1 = (x1 + ((1u << ss_x) - 1)) >> ss_x;
+    const uint32_t cy1 = (y1 + ((1u << ss_y) - 1)) >> ss_y;
+    uint64_t sum_u = 0, sum_sq_u = 0, sum_v = 0, sum_sq_v = 0, gradient_sum = 0;
+    uint32_t count = 0, gradient_count = 0;
+    const uint32_t chroma_width = (view->width + ((1u << ss_x) - 1)) >> ss_x;
+    const uint32_t chroma_height = (view->height + ((1u << ss_y) - 1)) >> ss_y;
+
+    for (uint32_t y = cy0; y < cy1; ++y) {
+        for (uint32_t x = cx0; x < cx1; ++x) {
+            const uint16_t u = archive_prm_load(view->u8, view->u16, view->u_stride, x, y);
+            const uint16_t v = archive_prm_load(view->v8, view->v16, view->v_stride, x, y);
+            sum_u += u;
+            sum_sq_u += (uint64_t)u * u;
+            sum_v += v;
+            sum_sq_v += (uint64_t)v * v;
+            ++count;
+
+            if (x + 1 < chroma_width) {
+                const uint16_t right_u = archive_prm_load(view->u8, view->u16, view->u_stride, x + 1, y);
+                const uint16_t right_v = archive_prm_load(view->v8, view->v16, view->v_stride, x + 1, y);
+                gradient_sum += archive_prm_abs_diff(u, right_u) + archive_prm_abs_diff(v, right_v);
+                gradient_count += 2;
+            }
+            if (y + 1 < chroma_height) {
+                const uint16_t down_u = archive_prm_load(view->u8, view->u16, view->u_stride, x, y + 1);
+                const uint16_t down_v = archive_prm_load(view->v8, view->v16, view->v_stride, x, y + 1);
+                gradient_sum += archive_prm_abs_diff(u, down_u) + archive_prm_abs_diff(v, down_v);
+                gradient_count += 2;
+            }
+        }
+    }
+
+    if (!count) {
+        return;
+    }
+
+    const uint32_t variance_u = archive_prm_variance(sum_u, sum_sq_u, count);
+    const uint32_t variance_v = archive_prm_variance(sum_v, sum_sq_v, count);
+    const uint64_t chroma_variance = ((uint64_t)variance_u + variance_v) / 2;
+    cell->chroma_variance = chroma_variance > UINT32_MAX ? UINT32_MAX : (uint32_t)chroma_variance;
+
+    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
+    const uint32_t chroma_variance8 = cell->chroma_variance / (scale * scale);
+    const uint32_t mean_chroma_gradient =
+        gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
+    cell->mean_abs_chroma_gradient = mean_chroma_gradient > UINT16_MAX
+        ? UINT16_MAX
+        : (uint16_t)mean_chroma_gradient;
+    const uint32_t chroma_gradient8 = mean_chroma_gradient / scale;
+    const uint32_t chroma_variance_risk = chroma_variance8 / 32;
+    const uint32_t chroma_edge_risk = chroma_gradient8 * 8;
+    cell->chroma_risk = archive_prm_clamp_risk(MAX(chroma_variance_risk, chroma_edge_risk));
+    cell->valid_features |= SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
+}
+
+static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
+                                            ArchivePrmFrameView* view,
+                                            uint16_t** scratch_ptr) {
+    memset(view, 0, sizeof(*view));
+    *scratch_ptr = NULL;
+
+    view->y_stride = src->y_stride;
+    view->u_stride = src->u_stride;
+    view->v_stride = src->v_stride;
+    view->width = src->width;
+    view->height = src->height;
+    view->bit_depth = (uint8_t)src->bit_depth;
+
+    if (src->bit_depth == EB_EIGHT_BIT) {
+        view->y8 = src->y_buffer;
+        view->u8 = src->u_buffer;
+        view->v8 = src->v_buffer;
+        return EB_ErrorNone;
+    }
+
+    if (src->buffer_bit_inc[0]) {
+        if (src->bit_depth != EB_TEN_BIT) {
+            return EB_ErrorBadParameter;
+        }
+        for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
+            if (src->buffer[plane] && !src->buffer_bit_inc[plane]) {
+                return EB_ErrorBadParameter;
+            }
+        }
+        const uint32_t ss_x = src->color_format == EB_YUV444 ? 0 : 1;
+        const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
+        const size_t padded_height = (size_t)src->height + 2u * src->border;
+        const size_t chroma_height = (padded_height + ss_y) >> ss_y;
+        if ((src->y_stride && padded_height > SIZE_MAX / src->y_stride) ||
+            (src->u_buffer && src->u_stride && chroma_height > SIZE_MAX / src->u_stride) ||
+            (src->v_buffer && src->v_stride && chroma_height > SIZE_MAX / src->v_stride)) {
+            return EB_ErrorInsufficientResources;
+        }
+        const size_t y_count = (size_t)src->y_stride * padded_height;
+        const size_t u_count = src->u_buffer ? (size_t)src->u_stride * chroma_height : 0;
+        const size_t v_count = src->v_buffer ? (size_t)src->v_stride * chroma_height : 0;
+        if (y_count > SIZE_MAX - u_count || y_count + u_count > SIZE_MAX - v_count) {
+            return EB_ErrorInsufficientResources;
+        }
+
+        const size_t total = y_count + u_count + v_count;
+        if (total > SIZE_MAX / sizeof(uint16_t)) {
+            return EB_ErrorInsufficientResources;
+        }
+        EB_MALLOC_ARRAY(*scratch_ptr, total);
+        uint16_t* const y_base = *scratch_ptr;
+        uint16_t* const u_base = src->u_buffer ? y_base + y_count : NULL;
+        uint16_t* const v_base = src->v_buffer ? y_base + y_count + u_count : NULL;
+        uint16_t* packed[3] = {y_base, u_base, v_base};
+        svt_aom_pack_highbd_pic(src, packed, ss_x, ss_y);
+
+        view->y16 = y_base + src->border + (size_t)src->y_stride * src->border;
+        view->u16 = u_base ? u_base + (src->border >> ss_x) +
+            (size_t)src->u_stride * (src->border >> ss_y) : NULL;
+        view->v16 = v_base ? v_base + (src->border >> ss_x) +
+            (size_t)src->v_stride * (src->border >> ss_y) : NULL;
+    } else {
+        view->y16 = (const uint16_t*)src->y_buffer;
+        view->u16 = (const uint16_t*)src->u_buffer;
+        view->v16 = (const uint16_t*)src->v_buffer;
+    }
+
+    return EB_ErrorNone;
+}
+
+void svt_av1_archive_prm_deinit(SvtAv1ArchivePrmMap* risk_map) {
+    if (!risk_map) {
+        return;
+    }
+    EB_FREE_ARRAY(risk_map->cells);
+    memset(risk_map, 0, sizeof(*risk_map));
+}
+
+EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
+                                        SvtAv1ArchivePrmMap* risk_map) {
+    if (!source || !risk_map || !source->y_buffer || source->width == 0 || source->height == 0 ||
+        source->bit_depth < EB_EIGHT_BIT || source->bit_depth > EB_SIXTEEN_BIT) {
+        return EB_ErrorBadParameter;
+    }
+
+    const uint32_t columns = (source->width + SVT_AV1_ARCHIVE_PRM_CELL_SIZE - 1) /
+        SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+    const uint32_t rows = (source->height + SVT_AV1_ARCHIVE_PRM_CELL_SIZE - 1) /
+        SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+    const uint64_t cell_count64 = (uint64_t)columns * rows;
+    if (cell_count64 > UINT32_MAX || cell_count64 > SIZE_MAX / sizeof(SvtAv1ArchivePrmCell)) {
+        return EB_ErrorInsufficientResources;
+    }
+    const uint32_t cell_count = (uint32_t)cell_count64;
+
+    if (!risk_map->cells || risk_map->cell_count != cell_count) {
+        EB_FREE_ARRAY(risk_map->cells);
+        EB_MALLOC_ARRAY(risk_map->cells, cell_count);
+        risk_map->cell_count = cell_count;
+    }
+
+    ArchivePrmFrameView view;
+    uint16_t* scratch = NULL;
+    const EbErrorType view_err = archive_prm_prepare_view(source, &view, &scratch);
+    if (view_err != EB_ErrorNone) {
+        return view_err;
+    }
+
+    const uint32_t ss_x = source->color_format == EB_YUV444 ? 0 : 1;
+    const uint32_t ss_y = source->color_format == EB_YUV444 || source->color_format == EB_YUV422 ? 0 : 1;
+    for (uint32_t row = 0; row < rows; ++row) {
+        const uint32_t y0 = row * SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+        const uint32_t y1 = MIN(y0 + SVT_AV1_ARCHIVE_PRM_CELL_SIZE, source->height);
+        for (uint32_t col = 0; col < columns; ++col) {
+            const uint32_t x0 = col * SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+            const uint32_t x1 = MIN(x0 + SVT_AV1_ARCHIVE_PRM_CELL_SIZE, source->width);
+            SvtAv1ArchivePrmCell* cell = &risk_map->cells[row * columns + col];
+            memset(cell, 0, sizeof(*cell));
+            archive_prm_analyze_luma_cell(&view, x0, y0, x1, y1, cell);
+            archive_prm_analyze_chroma_cell(&view, ss_x, ss_y, x0, y0, x1, y1, cell);
+        }
+    }
+
+    risk_map->cell_size = SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+    risk_map->columns = (uint16_t)columns;
+    risk_map->rows = (uint16_t)rows;
+    if (scratch) {
+        EB_FREE_ARRAY(scratch);
+    }
+    return EB_ErrorNone;
+}

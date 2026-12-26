@@ -1,0 +1,78 @@
+/*
+ * Copyright (c) 2026 SVT-AV1-Tritium contributors.
+ *
+ * This source code is subject to the terms of the BSD 2 Clause License and
+ * the Alliance for Open Media Patent License 1.0.
+ */
+
+#ifndef SVT_AV1_ARCHIVE_PRM_H
+#define SVT_AV1_ARCHIVE_PRM_H
+
+#include <stdint.h>
+
+#include "pic_buffer_desc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SVT_AV1_ARCHIVE_PRM_CELL_SIZE 16
+
+enum SvtAv1ArchivePrmFeatureFlags {
+    SVT_AV1_ARCHIVE_PRM_LUMA_VALID    = 1u << 0,
+    SVT_AV1_ARCHIVE_PRM_EDGE_VALID    = 1u << 1,
+    SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID = 1u << 2,
+    SVT_AV1_ARCHIVE_PRM_CHROMA_VALID  = 1u << 3,
+    /* Temporal risk is intentionally not marked valid by a single-frame pass. */
+    SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID = 1u << 4
+};
+
+/*
+ * Raw source statistics and provisional normalized risk indicators.
+ * Risk thresholds are not perceptually calibrated and must not directly
+ * drive quantizer decisions until subjective calibration and validation.
+ */
+typedef struct SvtAv1ArchivePrmCell {
+    uint16_t mean_luma;
+    uint16_t mean_abs_gradient;
+    uint16_t mean_abs_laplacian;
+    uint16_t reserved;
+    uint32_t luma_variance;
+    uint32_t chroma_variance;
+    uint8_t  shadow_risk;
+    uint8_t  texture_risk;
+    uint8_t  edge_risk;
+    uint8_t  chroma_risk;
+    uint8_t  temporal_risk;
+    uint8_t  confidence;
+    uint8_t  valid_features;
+    uint8_t  reserved2;
+    uint8_t  p10_luma;
+    uint8_t  dark_pixel_fraction;
+    uint8_t  shadow_gradient;
+    uint16_t mean_abs_chroma_gradient;
+} SvtAv1ArchivePrmCell;
+
+typedef struct SvtAv1ArchivePrmMap {
+    uint16_t cell_size;
+    uint16_t columns;
+    uint16_t rows;
+    uint16_t reserved;
+    uint32_t cell_count;
+    SvtAv1ArchivePrmCell* cells;
+} SvtAv1ArchivePrmMap;
+
+/*
+ * Analyze a source frame into a 16x16 spatial risk map. For split HBD input,
+ * this reconstructs native-depth samples before calculating statistics.
+ * Temporal risk remains explicitly unavailable in this single-frame pass.
+ */
+EbErrorType svt_av1_archive_prm_analyze(const EbPictureBufferDesc* source,
+                                        SvtAv1ArchivePrmMap* risk_map);
+void svt_av1_archive_prm_deinit(SvtAv1ArchivePrmMap* risk_map);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // SVT_AV1_ARCHIVE_PRM_H

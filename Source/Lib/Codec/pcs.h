@@ -23,6 +23,7 @@
 #include "enc_dec_segments.h"
 #include "object.h"
 #include "noise_model.h"
+#include "archive_prm.h"
 #include "segmentation_params.h"
 #include "av1_structs.h"
 #include "md_rate_estimation.h"
@@ -786,6 +787,7 @@ typedef struct PictureParentControlSet {
     EbPictureBufferDesc* enhanced_unscaled_pic;
     EbPictureBufferDesc* mcd_fgs_pic; // pre-denoise snapshot for auto FGS; no border; consumed by PD kernel
     EbPictureBufferDesc* archive_source_pic; // immutable input snapshot for archival PRM / quality guard
+    SvtAv1ArchivePrmMap archive_prm; // source-derived risk features for the archival controller
     // if 422/444 input, down sample to 420 for MD
     EbPictureBufferDesc*       chroma_downsampled_pic;
     bool                       is_chroma_downsampled_picture_ptr_owner;

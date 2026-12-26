@@ -149,7 +149,6 @@ TEST(ArchivePrmTest, ChromaActivityIsMeasuredSeparately) {
     SvtAv1ArchivePrmMap map = {};
     ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
     EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_CHROMA_VALID, 0);
-    EXPECT_GT(map.cells[0].mean_abs_chroma_gradient, 0);
     EXPECT_GT(map.cells[0].chroma_risk, 0);
     destroy_map(&map);
     EB_DELETE(source);

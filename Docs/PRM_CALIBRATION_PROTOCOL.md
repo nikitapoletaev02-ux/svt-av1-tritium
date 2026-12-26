@@ -29,8 +29,10 @@ The controlled set should include at least:
 - shadow-gradient banding and near-black quantization;
 - low-frequency blur and fine texture/grain removal;
 - thin-line loss, edge displacement, and edge ringing;
-- chroma smoothing, chroma boundary shifts, and color bias;
+- chroma smoothing, chroma boundary shifts, loss of saturated chroma excursions, and color bias;
 - temporal flicker, frame blending, motion smearing, and detail loss around occlusion;
+
+The current chroma feature vector retains separate raw chroma variance, mean absolute U/V gradient (including a one-sample halo across PRM cell boundaries), and mean absolute deviation from the neutral chroma code. The provisional chroma risk is the maximum response across variance, spatial gradient, and chroma excursion; the raw components remain available for diagnosis. These are source-information-presence measures, not estimates of color error against a target.
 - combinations where a rare defect occupies only one or a few PRM cells.
 
 Cover live action, animation, CGI, screen content/text, noisy/grainy material, low-key scenes, saturated colors, and high-dynamic-range sources. Include 8/10-bit and supported chroma formats/ranges. Hold out entire source sequences from threshold development to avoid frame leakage.

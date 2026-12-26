@@ -68,6 +68,18 @@ void fill_chroma_checker(EbPictureBufferDesc* picture, bool detailed) {
     }
 }
 
+void fill_uniform_chroma(EbPictureBufferDesc* picture, uint8_t u_value, uint8_t v_value) {
+    const uint32_t width = picture->width / 2;
+    const uint32_t height = picture->height / 2;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            picture->u_buffer[(size_t)y * picture->u_stride + x] = u_value;
+            picture->v_buffer[(size_t)y * picture->v_stride + x] = v_value;
+        }
+    }
+}
+
+
 SvtAv1ArchivePrmSummary analyze(EbPictureBufferDesc* picture) {
     const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
     SvtAv1ArchivePrmMap map = {};
@@ -133,7 +145,57 @@ TEST(ArchivePrmSensitivityTest, QuantizedShadowGradientRaisesTextureResponse) {
     destroy_picture(banded);
 }
 
-TEST(ArchivePrmSensitivityTest, ChromaSmoothingReducesChromaVarianceRisk) {
+TEST(ArchivePrmSensitivityTest, UniformSaturatedChromaHasRiskWithoutSpatialVariance) {
+    EbPictureBufferDesc* saturated = nullptr;
+    EbPictureBufferDesc* neutral = nullptr;
+    ASSERT_EQ(create_sensitivity_picture(&saturated, 16, 16), EB_ErrorNone);
+    ASSERT_EQ(create_sensitivity_picture(&neutral, 16, 16), EB_ErrorNone);
+    ASSERT_NE(saturated, nullptr);
+    ASSERT_NE(neutral, nullptr);
+
+    fill_flat_luma(saturated, 96);
+    fill_flat_luma(neutral, 96);
+    fill_uniform_chroma(saturated, 224, 128);
+    fill_uniform_chroma(neutral, 128, 128);
+
+    const SvtAv1ArchivePrmSummary saturated_summary = analyze(saturated);
+    const SvtAv1ArchivePrmSummary neutral_summary = analyze(neutral);
+    EXPECT_GT(saturated_summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA].mean_risk,
+              neutral_summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA].mean_risk);
+    EXPECT_EQ(saturated_summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA].mean_risk, 109);
+    EXPECT_EQ(neutral_summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_CHROMA].mean_risk, 0);
+
+    destroy_picture(saturated);
+    destroy_picture(neutral);
+}
+
+TEST(ArchivePrmSensitivityTest, ChromaGradientAcrossCellBoundaryIsRetained) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_sensitivity_picture(&source, 32, 32), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_flat_luma(source, 96);
+    fill_uniform_chroma(source, 128, 128);
+
+    // Chroma width is 16 samples; the U transition lands on the 8-sample
+    // boundary corresponding to the 16-pixel PRM cell grid.
+    for (uint32_t y = 0; y < source->height / 2; ++y) {
+        for (uint32_t x = 0; x < source->width / 2; ++x) {
+            source->u_buffer[(size_t)y * source->u_stride + x] = x < 8 ? 32 : 224;
+        }
+    }
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    ASSERT_EQ(map.columns, 2);
+    EXPECT_GT(map.cells[0].mean_abs_chroma_gradient, 0);
+    EXPECT_GT(map.cells[0].chroma_risk, 0);
+
+    svt_av1_archive_prm_deinit(&map);
+    destroy_picture(source);
+}
+
+TEST(ArchivePrmSensitivityTest, ChromaSmoothingReducesChromaSpatialRisk) {
     EbPictureBufferDesc* source = nullptr;
     EbPictureBufferDesc* degraded = nullptr;
     ASSERT_EQ(create_sensitivity_picture(&source, 32, 32), EB_ErrorNone);

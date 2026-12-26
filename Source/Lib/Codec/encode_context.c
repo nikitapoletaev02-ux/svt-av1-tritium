@@ -12,6 +12,7 @@
 #include <stdlib.h>
 
 #include "encode_context.h"
+#include "archive_prm.h"
 #include "EbSvtAv1ErrorCodes.h"
 #include "mc_denoise_glue.h"
 #include "svt_threads.h"
@@ -59,6 +60,8 @@ static void destroy_stats_buffer(STATS_BUFFER_CTX* stats_buf_context, FIRSTPASS_
 static void encode_context_dctor(EbPtr p) {
     EncodeContext* obj = (EncodeContext*)p;
     svt_mcd_state_destroy(&obj->mcd_state);
+    svt_av1_archive_prm_history_deinit(&obj->archive_prm_history);
+    EB_DESTROY_MUTEX(obj->archive_prm_history_mutex);
     EB_DESTROY_MUTEX(obj->total_number_of_recon_frame_mutex);
     EB_DESTROY_MUTEX(obj->total_number_of_shown_frames_mutex);
     EB_DESTROY_MUTEX(obj->sc_buffer_mutex);
@@ -97,6 +100,8 @@ EbErrorType svt_aom_encode_context_ctor(EncodeContext* enc_ctx, EbPtr object_ini
     (void)object_init_data_ptr;
     CHECK_REPORT_ERROR(1, enc_ctx->app_callback_ptr, EB_ENC_EC_ERROR29);
 
+    enc_ctx->archive_prm_history = NULL;
+    EB_CREATE_MUTEX(enc_ctx->archive_prm_history_mutex);
     EB_CREATE_MUTEX(enc_ctx->total_number_of_recon_frame_mutex);
     EB_CREATE_MUTEX(enc_ctx->frame_updated_mutex);
     enc_ctx->picture_decision_reorder_queue_size = 0;

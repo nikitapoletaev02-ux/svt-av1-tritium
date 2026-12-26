@@ -74,6 +74,9 @@ typedef struct EncodeContext {
     uint64_t total_number_of_recon_frames;
     EbHandle total_number_of_shown_frames_mutex;
     uint64_t total_number_of_shown_frames;
+    /* Serializes source-frame history updates for the archival temporal PRM. */
+    EbHandle archive_prm_history_mutex;
+    void*    archive_prm_history;
 
     // Overlay input picture fifo
     EbFifo* overlay_input_picture_pool_fifo_ptr;

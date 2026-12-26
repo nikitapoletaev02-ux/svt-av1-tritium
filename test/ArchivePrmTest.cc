@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 #include "archive_prm.h"
 #include "archive_source.h"
@@ -89,6 +90,7 @@ TEST(ArchivePrmTest, LowerLumaPercentileCanBeExactlyBlack) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
     ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
     std::memset(source->y_buffer, 0, (size_t)source->y_stride * source->height);
 
     SvtAv1ArchivePrmMap map = {};

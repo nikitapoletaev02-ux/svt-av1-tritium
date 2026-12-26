@@ -84,25 +84,18 @@ void destroy_map(SvtAv1ArchivePrmMap* map) {
     svt_av1_archive_prm_deinit(map);
 }
 
-} // namespace
-
-TEST(ArchivePrmTest, LowerLumaPercentileCanBeExactlyBlack) {
-    EbPictureBufferDesc* source = nullptr;
-    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
-    ASSERT_NE(source, nullptr);
-    fill_luma(source, false, false);
-    std::memset(source->y_buffer, 0, (size_t)source->y_stride * source->height);
-
-    SvtAv1ArchivePrmMap map = {};
-    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
-    EXPECT_EQ(map.cells[0].p10_luma, 0);
-    EXPECT_EQ(map.cells[0].dark_pixel_fraction, 255);
-    EXPECT_EQ(map.cells[0].shadow_gradient, 0);
-    EXPECT_EQ(map.cells[0].shadow_risk, 0);
-
-    destroy_map(&map);
-    EB_DELETE(source);
+void fill_shifted_texture(EbPictureBufferDesc* picture, uint32_t shift_x) {
+    for (uint32_t y = 0; y < picture->height; ++y) {
+        for (uint32_t x = 0; x < picture->width; ++x) {
+            const uint32_t source_x = x >= shift_x ? x - shift_x : 0;
+            const uint8_t value = static_cast<uint8_t>((source_x * 7u + y * 3u) % 200u);
+            picture->y_buffer[(size_t)y * picture->y_stride + x] = value;
+        }
+    }
 }
+
+
+} // namespace
 
 TEST(ArchivePrmTest, FlatFrameHasNoEdgeOrTextureRisk) {
     EbPictureBufferDesc* source = nullptr;
@@ -135,6 +128,25 @@ TEST(ArchivePrmTest, DarkGradientRaisesShadowAndEdgeRisk) {
     EB_DELETE(source);
 }
 
+
+TEST(ArchivePrmTest, LowerLumaPercentileCanBeExactlyBlack) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    std::memset(source->y_buffer, 0, (size_t)source->y_stride * source->height);
+
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].p10_luma, 0);
+    EXPECT_EQ(map.cells[0].dark_pixel_fraction, 255);
+    EXPECT_EQ(map.cells[0].shadow_gradient, 0);
+    EXPECT_EQ(map.cells[0].shadow_risk, 0);
+
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, DetectsThinEdgeAlignedToCellBoundary) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
@@ -158,19 +170,6 @@ TEST(ArchivePrmTest, DetectsThinEdgeAlignedToCellBoundary) {
     EB_DELETE(source);
 }
 
-TEST(ArchivePrmTest, CheckerboardRaisesTextureAndEdgeRisk) {
-    EbPictureBufferDesc* source = nullptr;
-    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
-    ASSERT_NE(source, nullptr);
-    fill_luma(source, true, false);
-    SvtAv1ArchivePrmMap map = {};
-    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
-    EXPECT_GT(map.cells[0].texture_risk, 0);
-    EXPECT_GT(map.cells[0].edge_risk, 0);
-    destroy_map(&map);
-    EB_DELETE(source);
-}
-
 TEST(ArchivePrmTest, DetectsDarkDetailInMostlyBrightCell) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
@@ -190,6 +189,18 @@ TEST(ArchivePrmTest, DetectsDarkDetailInMostlyBrightCell) {
     EXPECT_GT(map.cells[0].shadow_gradient, 0);
     EXPECT_GT(map.cells[0].shadow_risk, 0);
 
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+TEST(ArchivePrmTest, CheckerboardRaisesTextureAndEdgeRisk) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, true, false);
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    EXPECT_GT(map.cells[0].texture_risk, 0);
+    EXPECT_GT(map.cells[0].edge_risk, 0);
     destroy_map(&map);
     EB_DELETE(source);
 }
@@ -288,6 +299,178 @@ TEST(ArchivePrmSummaryTest, KeepsUnavailableTemporalAxisInvalid) {
     EXPECT_EQ(summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL].valid_cell_count, 0u);
     EXPECT_EQ(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
     EXPECT_NE(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_EDGE), 0);
+}
+
+TEST(ArchivePrmTemporalTest, FirstFrameWarmsHistoryAndStaticSuccessorHasZeroResidual) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 10), EB_ErrorNone);
+    ASSERT_NE(history, nullptr);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+    EXPECT_EQ(map.summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 11), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+    EXPECT_EQ(map.cells[0].temporal_risk, 0);
+    EXPECT_NE(map.summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    EXPECT_EQ(history, nullptr);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, LargeSourceChangeRaisesTemporalResidual) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 20), EB_ErrorNone);
+
+    fill_luma(source, true, false);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 21), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+    EXPECT_GT(map.cells[0].temporal_risk, 0);
+    EXPECT_NE(map.summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, LocalBlockMatchCompensatesSmallTranslation) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_shifted_texture(source, 0);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 40), EB_ErrorNone);
+
+    fill_shifted_texture(source, 2);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 41), EB_ErrorNone);
+    ASSERT_EQ(map.columns, 2);
+    EXPECT_EQ(map.cells[1].temporal_risk, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, OutOfOrderPictureNumbersNeverMarkTemporalRiskValid) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 10), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 12), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 11), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 13), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, SplitTenBitTemporalHistoryUsesNativeDepthSamples) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, true), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 50), EB_ErrorNone);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 51), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].temporal_risk, 0);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, ResolutionChangeReprimesHistory) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 60), EB_ErrorNone);
+
+    // The backing allocation remains large enough; the visible frame geometry changes.
+    source->width = 16;
+    source->height = 16;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(map.cell_count, 1u);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 61), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 62), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalTest, PictureNumberGapReprimesHistoryWithoutInventingRisk) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 30), EB_ErrorNone);
+
+    fill_luma(source, true, false);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 32), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+    EXPECT_EQ(map.summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 33), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
 }
 
 TEST(ArchivePrmTest, ReusesCellStorageForSameGeometry) {

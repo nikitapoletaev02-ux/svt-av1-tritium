@@ -850,6 +850,14 @@ static std::vector<EncTestSetting> generate_roi_map_e2e_settings() {
     settings.emplace_back("RoiMap16ImmutableSourceSnapshot", archival_snapshot,
                           roi_map_test_vectors, make_roi_map_events(16, 0));
 
+    EncSetting archival_temporal_parallel = {
+        {"ArchiveQuality", "1"}, {"RateControlMode", "0"}, {"QP", "20"},
+        {"EncoderMode", "7"}, {"AdaptiveQuantization", "2"},
+        {"EnableVarianceBoost", "1"}, {"VarianceBoostStrength", "3"},
+        {"LevelOfParallelism", "5"}};
+    settings.emplace_back("ArchiveQualityTemporalHistoryParallelPA",
+                          archival_temporal_parallel, roi_map_test_vectors);
+
     EncSetting roi_refresh = {
         {"EnableRoiMap", "1"}, {"RoiMapBlockSize", "16"},
         {"RateControlMode", "0"}, {"QP", "24"}, {"EncoderMode", "7"},

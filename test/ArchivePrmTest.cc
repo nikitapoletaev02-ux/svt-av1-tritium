@@ -513,6 +513,32 @@ TEST(ArchivePrmGeometryTest, HandlesOdd420422And444ChromaCellGeometry) {
     }
 }
 
+TEST(ArchivePrmColorRangeTest, FullRangeUsesExactTwelveAndSixteenBitMaximum) {
+    const EbBitDepth depths[] = {EB_TWELVE_BIT, EB_SIXTEEN_BIT};
+    const SvtAv1ArchivePrmMetadata full = {EB_CR_FULL_RANGE, true};
+
+    for (const EbBitDepth depth : depths) {
+        EbPictureBufferDesc* source = nullptr;
+        ASSERT_EQ(create_test_picture(&source, depth, false), EB_ErrorNone);
+        ASSERT_NE(source, nullptr);
+        const uint16_t max_code = (uint16_t)((1u << depth) - 1u);
+        for (uint32_t y = 0; y < source->height; ++y) {
+            for (uint32_t x = 0; x < source->width; ++x) {
+                ((uint16_t*)source->y_buffer)[(size_t)y * source->y_stride + x] = max_code;
+            }
+        }
+
+        SvtAv1ArchivePrmMap map = {};
+        ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &full, &map), EB_ErrorNone);
+        EXPECT_EQ(map.cells[0].mean_luma, max_code);
+        EXPECT_EQ(map.cells[0].normalized_mean_luma, 255);
+        EXPECT_EQ(map.cells[0].luma_variance, 0);
+
+        svt_av1_archive_prm_deinit(&map);
+        EB_DELETE(source);
+    }
+}
+
 TEST(ArchivePrmGeometryTest, RejectsMixedSplitAndPackedHighBitDepthPlanes) {
     const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
 

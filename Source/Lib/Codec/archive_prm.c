@@ -131,14 +131,16 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     cell->texture_risk = archive_prm_clamp_risk((uint64_t)laplacian8 * 12 + variance8 / 128);
 
     const uint32_t p10_rank = (sample_count * 10u + 99u) / 100u;
-    uint32_t cumulative = 0, p10_luma = 0, dark_pixel_count = 0;
+    uint32_t dark_pixel_count = 0;
+    for (uint32_t value = 0; value < 96; ++value) {
+        dark_pixel_count += luma_histogram[value];
+    }
+    uint32_t cumulative = 0, p10_luma = 0;
     for (uint32_t value = 0; value < 256; ++value) {
         cumulative += luma_histogram[value];
-        if (value < 96) {
-            dark_pixel_count += luma_histogram[value];
-        }
-        if (!p10_luma && cumulative >= p10_rank) {
+        if (cumulative >= p10_rank) {
             p10_luma = value;
+            break;
         }
     }
     const uint32_t dark_pixel_fraction = dark_pixel_count * 255 / sample_count;

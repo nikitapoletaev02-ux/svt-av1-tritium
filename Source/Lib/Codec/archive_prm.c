@@ -233,9 +233,10 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
 
     const uint32_t scale = src->bit_depth > 8 ? (1u << (src->bit_depth - 8)) : 1u;
     if (metadata->color_range == EB_CR_FULL_RANGE) {
+        const uint32_t full_code_range = (1u << src->bit_depth) - 1u;
         view->luma_black_code = 0;
-        view->luma_code_range = 255u * scale;
-        view->chroma_code_range = 255u * scale;
+        view->luma_code_range = full_code_range;
+        view->chroma_code_range = full_code_range;
     } else {
         view->luma_black_code = 16u * scale;
         view->luma_code_range = 219u * scale;
@@ -530,6 +531,14 @@ EbErrorType svt_av1_archive_prm_analyze_temporal_with_metadata(
     const EbErrorType view_err = archive_prm_prepare_view(source, metadata, &view, &scratch);
     if (view_err != EB_ErrorNone) {
         return view_err;
+    }
+
+    if (risk_map->source_color_range != (uint8_t)metadata->color_range ||
+        risk_map->color_range_provided != (metadata->color_range_provided ? 1 : 0)) {
+        if (scratch) {
+            EB_FREE_ARRAY(scratch);
+        }
+        return EB_ErrorBadParameter;
     }
 
     const bool consecutive = layout_matches && history->valid &&

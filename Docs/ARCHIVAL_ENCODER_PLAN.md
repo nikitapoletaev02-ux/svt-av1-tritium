@@ -895,3 +895,29 @@ Validation:
 - Static lifecycle, lock, input-order, and picture-number checks completed.
 - A small Python numeric check confirms the synthetic +2-pixel translation maps to a zero residual in the intended test cell; this is not a C/C++ runtime test.
 - GoogleTest, full build, sanitizers, end-to-end decode, high-resolution memory profiling, and subjective calibration remain pending.
+
+### P1.4 — Color-range-aware PRM normalization
+
+**Code:** draft stacked PR [#9](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/9)
+**Branch:** `p1-4-color-range-aware-prm`, based on P1.3.
+
+Implemented:
+- Pass `EbColorRange` and `color_range_provided` from the encoder's static configuration into spatial and temporal PRM analysis.
+- Normalize luma level/activity/variance using the active luma span. Studio range uses Y 16–235; full range uses the exact full code maximum `(1 << bit_depth) - 1`.
+- Normalize chroma variance against the nominal chroma span. Studio range uses UV 16–240; full range uses the full code range.
+- Keep raw luma mean and add normalized mean luma to each cell.
+- Store the configured range and whether it was explicitly supplied in the PRM map. Default non-explicit metadata remains distinguishable from user-provided range.
+- Keep per-cell confidence as geometric sample-coverage confidence; do not fold an arbitrary metadata confidence penalty into it.
+- Re-prime temporal history when the actual color-range value changes. The temporal function rejects metadata that differs from the spatial PRM map.
+- Add tests for explicit studio/full normalization, implicit default metadata, and temporal re-prime on range changes.
+- Add E2E cases that set `ColorRange=full` and `ColorRange=studio` with archival snapshot enabled.
+
+Interpretation:
+- The analyzer uses the configured range; it does not infer full/studio range from pixels. When not explicitly supplied, the default studio range is used and the map records that it was implicit.
+- This metadata normalization changes only internal risk features; no color conversion or bitstream signaling is added by this PR.
+- Risk values remain provisional and diagnostic. They do not affect encoder decisions.
+
+Validation:
+- Static API/config propagation and exact code-range arithmetic review completed.
+- PR #9 currently reports mergeable/clean; GitHub Actions returned no workflow runs for the draft head.
+- Unit tests and E2E range cases are registered but not executed. Full build, sanitizers, independent decoder, memory/performance profiling, and subjective calibration remain pending.

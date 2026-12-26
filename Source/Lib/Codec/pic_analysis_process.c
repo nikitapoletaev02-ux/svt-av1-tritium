@@ -34,6 +34,7 @@
 #include "me_context.h"
 #include "pic_operators.h"
 #include "resize.h"
+#include "svt_threads.h"
 #include "av1me.h"
 
 #define VARIANCE_PRECISION 16

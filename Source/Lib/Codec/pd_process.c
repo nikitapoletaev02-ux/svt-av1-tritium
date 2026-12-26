@@ -5496,14 +5496,19 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
         pcs->picture_number = ++ctx->current_input_poc;
 
         /*
-         * PA is multi-threaded and may deliver picture-analysis results out
-         * of display order. Update the shared temporal source history only
-         * after this reorder queue assigns the next strictly ordered POC.
+         * Picture Analysis is multi-threaded and can complete pictures out of
+         * display order. Advance archival temporal history only here, after
+         * the PD reorder queue assigns its next ordered input POC.
          */
         if (scs->static_config.archive_quality && !pcs->is_overlay && pcs->archive_source_pic) {
+            const SvtAv1ArchivePrmMetadata prm_metadata = {
+                scs->static_config.color_range,
+                scs->static_config.color_range_provided
+            };
             svt_block_on_mutex(enc_ctx->archive_prm_history_mutex);
-            const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal(
-                pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history, pcs->picture_number);
+            const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal_with_metadata(
+                pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history,
+                pcs->picture_number, &prm_metadata);
             svt_release_mutex(enc_ctx->archive_prm_history_mutex);
             if (temporal_err != EB_ErrorNone) {
                 SVT_ERROR("Unable to update ordered archival temporal risk history\n");

@@ -2082,12 +2082,18 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
             svt_av1_archive_source_snapshot(pcs->enhanced_pic, &pcs->archive_source_pic);
         if (snapshot_err != EB_ErrorNone) {
             SVT_ERROR("Unable to preserve immutable archival source frame\n");
+            svt_release_object(in_results_wrapper_ptr);
             return snapshot_err;
         }
-        const EbErrorType prm_err =
-            svt_av1_archive_prm_analyze(pcs->archive_source_pic, &pcs->archive_prm);
+        const SvtAv1ArchivePrmMetadata prm_metadata = {
+            pcs->scs->static_config.color_range,
+            pcs->scs->static_config.color_range_provided
+        };
+        const EbErrorType prm_err = svt_av1_archive_prm_analyze_with_metadata(
+            pcs->archive_source_pic, &prm_metadata, &pcs->archive_prm);
         if (prm_err != EB_ErrorNone) {
             SVT_ERROR("Unable to build archival perceptual risk map\n");
+            svt_release_object(in_results_wrapper_ptr);
             return prm_err;
         }
     } else {

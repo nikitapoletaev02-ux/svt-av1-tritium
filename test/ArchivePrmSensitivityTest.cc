@@ -195,7 +195,7 @@ TEST(ArchivePrmSensitivityTest, ChromaGradientAcrossCellBoundaryIsRetained) {
     destroy_picture(source);
 }
 
-TEST(ArchivePrmSensitivityTest, ChromaSmoothingReducesChromaVarianceRisk) {
+TEST(ArchivePrmSensitivityTest, ChromaSmoothingReducesChromaSpatialRisk) {
     EbPictureBufferDesc* source = nullptr;
     EbPictureBufferDesc* degraded = nullptr;
     ASSERT_EQ(create_sensitivity_picture(&source, 32, 32), EB_ErrorNone);

@@ -152,6 +152,29 @@ TEST(ArchivePrmTest, CheckerboardRaisesTextureAndEdgeRisk) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmTest, DetectsDarkDetailInMostlyBrightCell) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+
+    for (uint32_t y = 0; y < source->height; ++y) {
+        for (uint32_t x = 0; x < source->width; ++x) {
+            const uint8_t value = (x < 4 && y < 16) ? static_cast<uint8_t>(24 + (x & 1)) : 220;
+            source->y_buffer[(size_t)y * source->y_stride + x] = value;
+        }
+    }
+
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    EXPECT_LT(map.cells[0].p10_luma, 96);
+    EXPECT_GT(map.cells[0].dark_pixel_fraction, 0);
+    EXPECT_GT(map.cells[0].shadow_gradient, 0);
+    EXPECT_GT(map.cells[0].shadow_risk, 0);
+
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTest, ChromaActivityIsMeasuredSeparately) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
@@ -160,6 +183,7 @@ TEST(ArchivePrmTest, ChromaActivityIsMeasuredSeparately) {
     SvtAv1ArchivePrmMap map = {};
     ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
     EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_CHROMA_VALID, 0);
+    EXPECT_GT(map.cells[0].mean_abs_chroma_gradient, 0);
     EXPECT_GT(map.cells[0].chroma_risk, 0);
     destroy_map(&map);
     EB_DELETE(source);

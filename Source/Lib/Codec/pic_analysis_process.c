@@ -2090,15 +2090,6 @@ EbErrorType svt_aom_picture_analysis_kernel_iter(void* context) {
             SVT_ERROR("Unable to build archival perceptual risk map\n");
             return prm_err;
         }
-        EncodeContext* const enc_ctx = pcs->scs->enc_ctx;
-        svt_block_on_mutex(enc_ctx->archive_prm_history_mutex);
-        const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal(
-            pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history, pcs->picture_number);
-        svt_release_mutex(enc_ctx->archive_prm_history_mutex);
-        if (temporal_err != EB_ErrorNone) {
-            SVT_ERROR("Unable to update archival temporal risk history\n");
-            return temporal_err;
-        }
     } else {
         EB_DELETE(pcs->archive_source_pic);
         svt_av1_archive_prm_deinit(&pcs->archive_prm);

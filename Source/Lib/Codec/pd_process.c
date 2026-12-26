@@ -5493,7 +5493,24 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
         enc_ctx->pre_assignment_buffer[enc_ctx->pre_assignment_buffer_count] = queue_entry_ptr->ppcs_wrapper;
 
         // Set the POC Number
-        pcs->picture_number                 = ++ctx->current_input_poc;
+        pcs->picture_number = ++ctx->current_input_poc;
+
+        /*
+         * PA is multi-threaded and may deliver picture-analysis results out
+         * of display order. Update the shared temporal source history only
+         * after this reorder queue assigns the next strictly ordered POC.
+         */
+        if (scs->static_config.archive_quality && !pcs->is_overlay && pcs->archive_source_pic) {
+            svt_block_on_mutex(enc_ctx->archive_prm_history_mutex);
+            const EbErrorType temporal_err = svt_av1_archive_prm_analyze_temporal(
+                pcs->archive_source_pic, &pcs->archive_prm, &enc_ctx->archive_prm_history, pcs->picture_number);
+            svt_release_mutex(enc_ctx->archive_prm_history_mutex);
+            if (temporal_err != EB_ErrorNone) {
+                SVT_ERROR("Unable to update ordered archival temporal risk history\n");
+                return temporal_err;
+            }
+        }
+
         pcs->pred_structure                 = scs->static_config.pred_structure;
         pcs->hierarchical_layers_diff       = 0;
         pcs->init_pred_struct_position_flag = false;

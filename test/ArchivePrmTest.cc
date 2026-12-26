@@ -306,6 +306,32 @@ TEST(ArchivePrmTemporalTest, LocalBlockMatchCompensatesSmallTranslation) {
     EB_DELETE(source);
 }
 
+TEST(ArchivePrmTemporalTest, OutOfOrderPictureNumbersNeverMarkTemporalRiskValid) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    SvtAv1ArchivePrmMap map = {};
+    void* history = nullptr;
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 10), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 12), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 11), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze(source, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal(source, &map, &history, 13), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    destroy_map(&map);
+    EB_DELETE(source);
+}
+
 TEST(ArchivePrmTemporalTest, SplitTenBitTemporalHistoryUsesNativeDepthSamples) {
     EbPictureBufferDesc* source = nullptr;
     ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, true), EB_ErrorNone);

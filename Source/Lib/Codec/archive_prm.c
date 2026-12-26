@@ -424,8 +424,18 @@ EbErrorType svt_av1_archive_prm_analyze_temporal(const EbPictureBufferDesc* sour
                                                  SvtAv1ArchivePrmMap* risk_map,
                                                  void** history_ptr,
                                                  uint64_t picture_number) {
-    if (!source || !risk_map || !risk_map->cells || !history_ptr ||
-        risk_map->columns == 0 || risk_map->rows == 0) {
+    if (!source || !risk_map || !risk_map->cells || !history_ptr || !source->y_buffer ||
+        source->width == 0 || source->height == 0 || source->bit_depth < EB_EIGHT_BIT ||
+        source->bit_depth > EB_SIXTEEN_BIT) {
+        return EB_ErrorBadParameter;
+    }
+
+    const uint32_t expected_columns =
+        (source->width + SVT_AV1_ARCHIVE_PRM_CELL_SIZE - 1) / SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+    const uint32_t expected_rows =
+        (source->height + SVT_AV1_ARCHIVE_PRM_CELL_SIZE - 1) / SVT_AV1_ARCHIVE_PRM_CELL_SIZE;
+    if (risk_map->columns != expected_columns || risk_map->rows != expected_rows ||
+        risk_map->cell_count != (uint64_t)expected_columns * expected_rows) {
         return EB_ErrorBadParameter;
     }
 

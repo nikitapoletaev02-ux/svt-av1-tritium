@@ -29,6 +29,20 @@ EbErrorType create_test_picture(EbPictureBufferDesc** picture, EbBitDepth bit_de
     return EB_ErrorNone;
 }
 
+EbErrorType create_test_picture_size(EbPictureBufferDesc** picture, uint32_t width, uint32_t height,
+                                     EbBitDepth bit_depth, bool split_mode) {
+    EbPictureBufferDescInitData init_data = {};
+    init_data.max_width = (uint16_t)width;
+    init_data.max_height = (uint16_t)height;
+    init_data.bit_depth = bit_depth;
+    init_data.color_format = EB_YUV420;
+    init_data.buffer_enable_mask = PICTURE_BUFFER_DESC_FULL_MASK;
+    init_data.border = 0;
+    init_data.split_mode = split_mode;
+    EB_NEW(*picture, svt_picture_buffer_desc_ctor, (EbPtr)&init_data);
+    return EB_ErrorNone;
+}
+
 void fill_luma(EbPictureBufferDesc* picture, bool checkerboard, bool gradient) {
     const uint32_t scale = picture->bit_depth > 8 ? (1u << (picture->bit_depth - 8)) : 1u;
     const uint32_t max_value = (1u << picture->bit_depth) - 1;
@@ -234,6 +248,101 @@ TEST(ArchivePrmSummaryTest, KeepsUnavailableTemporalAxisInvalid) {
     EXPECT_EQ(summary.axis[SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL].valid_cell_count, 0u);
     EXPECT_EQ(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_TEMPORAL), 0);
     EXPECT_NE(summary.valid_axes & (1u << SVT_AV1_ARCHIVE_PRM_AXIS_EDGE), 0);
+}
+
+TEST(ArchivePrmTemporalSamplesTest, CapturesQuarterResolutionAndDoesNotAliasInput) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, false};
+
+    SvtAv1ArchivePrmTemporalSamples samples = {};
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    ASSERT_EQ(samples.source_width, 32u);
+    ASSERT_EQ(samples.source_height, 32u);
+    ASSERT_EQ(samples.sample_width, 16u);
+    ASSERT_EQ(samples.sample_height, 16u);
+    ASSERT_NE(samples.samples, nullptr);
+
+    const uint16_t first_sample = samples.samples[0];
+    EXPECT_EQ(first_sample, source->y_buffer[0]);
+    source->y_buffer[0] ^= 0xff;
+    EXPECT_EQ(samples.samples[0], first_sample);
+
+    uint16_t* const first_allocation = samples.samples;
+    fill_luma(source, true, false);
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    EXPECT_EQ(samples.samples, first_allocation);
+    EXPECT_NE(samples.samples[0], first_sample);
+
+    svt_av1_archive_prm_temporal_samples_deinit(&samples);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalSamplesTest, SplitTenBitSamplesRetainNativePrecision) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_TEN_BIT, true), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, false};
+
+    SvtAv1ArchivePrmTemporalSamples samples = {};
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    EXPECT_GT(samples.samples[0], 255u);
+    EXPECT_EQ(samples.samples[0], 256u);
+
+    svt_av1_archive_prm_temporal_samples_deinit(&samples);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalSamplesTest, OddDimensionsUseCeilDividedQuarterResolution) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture_size(&source, 19, 15, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    source->y_buffer[(size_t)14 * source->y_stride + 18] = 203;
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, false};
+
+    SvtAv1ArchivePrmTemporalSamples samples = {};
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    EXPECT_EQ(samples.sample_width, 10u);
+    EXPECT_EQ(samples.sample_height, 8u);
+    EXPECT_EQ(samples.samples[(size_t)7 * 10 + 9], 203u);
+
+    svt_av1_archive_prm_temporal_samples_deinit(&samples);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmTemporalSamplesTest, OrderedTemporalAnalysisUsesCompactSamples) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, false};
+    SvtAv1ArchivePrmMap map = {};
+    SvtAv1ArchivePrmTemporalSamples samples = {};
+    void* history = nullptr;
+
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal_samples_with_metadata(
+        &samples, &map, &history, 100, &studio), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+
+    fill_luma(source, true, false);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_prepare_temporal_samples(source, &studio, &samples), EB_ErrorNone);
+    ASSERT_EQ(svt_av1_archive_prm_analyze_temporal_samples_with_metadata(
+        &samples, &map, &history, 101, &studio), EB_ErrorNone);
+    EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_TEMPORAL_VALID, 0);
+    EXPECT_GT(map.cells[0].temporal_risk, 0);
+
+    svt_av1_archive_prm_history_deinit(&history);
+    svt_av1_archive_prm_temporal_samples_deinit(&samples);
+    destroy_map(&map);
+    EB_DELETE(source);
 }
 
 TEST(ArchivePrmTemporalTest, FirstFrameWarmsHistoryAndStaticSuccessorHasZeroResidual) {

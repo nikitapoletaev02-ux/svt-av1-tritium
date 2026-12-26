@@ -15,12 +15,14 @@
 
 namespace {
 
-EbErrorType create_test_picture(EbPictureBufferDesc** picture, EbBitDepth bit_depth, bool split_mode) {
+EbErrorType create_test_picture(EbPictureBufferDesc** picture, EbBitDepth bit_depth, bool split_mode,
+                                 EbColorFormat color_format = EB_YUV420,
+                                 uint16_t width = 32, uint16_t height = 32) {
     EbPictureBufferDescInitData init_data = {};
-    init_data.max_width = 32;
-    init_data.max_height = 32;
+    init_data.max_width = width;
+    init_data.max_height = height;
     init_data.bit_depth = bit_depth;
-    init_data.color_format = EB_YUV420;
+    init_data.color_format = color_format;
     init_data.buffer_enable_mask = PICTURE_BUFFER_DESC_FULL_MASK;
     init_data.border = 0;
     init_data.split_mode = split_mode;
@@ -468,6 +470,90 @@ TEST(ArchivePrmBoundaryTest, EdgeAndLaplacianSurviveExactCellBoundary) {
     EXPECT_GT(map.cells[1].texture_risk, 0);
 
     destroy_map(&map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmGeometryTest, HandlesOdd420422And444ChromaCellGeometry) {
+    const EbColorFormat formats[] = {EB_YUV420, EB_YUV422, EB_YUV444};
+    for (const EbColorFormat format : formats) {
+        EbPictureBufferDesc* source = nullptr;
+        ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false, format, 19, 15), EB_ErrorNone);
+        ASSERT_NE(source, nullptr);
+
+        for (uint32_t y = 0; y < source->height; ++y) {
+            for (uint32_t x = 0; x < source->width; ++x) {
+                source->y_buffer[(size_t)y * source->y_stride + x] = 96;
+            }
+        }
+
+        const uint32_t ss_x = format == EB_YUV444 ? 0 : 1;
+        const uint32_t ss_y = format == EB_YUV444 || format == EB_YUV422 ? 0 : 1;
+        const uint32_t chroma_width = (source->width + ((1u << ss_x) - 1u)) >> ss_x;
+        const uint32_t chroma_height = (source->height + ((1u << ss_y) - 1u)) >> ss_y;
+        const uint32_t cell_boundary = 16u >> ss_x;
+        for (uint32_t y = 0; y < chroma_height; ++y) {
+            for (uint32_t x = 0; x < chroma_width; ++x) {
+                source->u_buffer[(size_t)y * source->u_stride + x] =
+                    x < cell_boundary ? 32 : 224;
+                source->v_buffer[(size_t)y * source->v_stride + x] = 128;
+            }
+        }
+
+        const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+        SvtAv1ArchivePrmMap map = {};
+        ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+        EXPECT_EQ(map.columns, 2);
+        EXPECT_EQ(map.rows, 1);
+        EXPECT_NE(map.cells[0].valid_features & SVT_AV1_ARCHIVE_PRM_CHROMA_VALID, 0);
+        EXPECT_GT(map.cells[0].mean_abs_chroma_gradient, 0);
+        EXPECT_GT(map.cells[0].chroma_risk, 0);
+
+        svt_av1_archive_prm_deinit(&map);
+        EB_DELETE(source);
+    }
+}
+
+TEST(ArchivePrmGeometryTest, RejectsMixedSplitAndPackedHighBitDepthPlanes) {
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+
+    EbPictureBufferDesc* packed = nullptr;
+    ASSERT_EQ(create_test_picture(&packed, EB_TEN_BIT, false), EB_ErrorNone);
+    ASSERT_NE(packed, nullptr);
+    uint8_t* const original_packed_u_bit_inc = packed->buffer_bit_inc[1];
+    packed->buffer_bit_inc[1] = packed->buffer[1];
+    SvtAv1ArchivePrmMap packed_map = {};
+    EXPECT_EQ(svt_av1_archive_prm_analyze_with_metadata(packed, &studio, &packed_map),
+              EB_ErrorBadParameter);
+    packed->buffer_bit_inc[1] = original_packed_u_bit_inc;
+    svt_av1_archive_prm_deinit(&packed_map);
+    EB_DELETE(packed);
+
+    EbPictureBufferDesc* split = nullptr;
+    ASSERT_EQ(create_test_picture(&split, EB_TEN_BIT, true), EB_ErrorNone);
+    ASSERT_NE(split, nullptr);
+    uint8_t* const original_split_u_bit_inc = split->buffer_bit_inc[1];
+    split->buffer_bit_inc[1] = nullptr;
+    SvtAv1ArchivePrmMap split_map = {};
+    EXPECT_EQ(svt_av1_archive_prm_analyze_with_metadata(split, &studio, &split_map),
+              EB_ErrorBadParameter);
+    split->buffer_bit_inc[1] = original_split_u_bit_inc;
+    svt_av1_archive_prm_deinit(&split_map);
+    EB_DELETE(split);
+}
+
+TEST(ArchivePrmGeometryTest, RejectsBitIncrementPlanesOnEightBitInput) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    uint8_t* const original = source->buffer_bit_inc[1];
+    source->buffer_bit_inc[1] = source->buffer[1];
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    SvtAv1ArchivePrmMap map = {};
+    EXPECT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map),
+              EB_ErrorBadParameter);
+    source->buffer_bit_inc[1] = original;
+    svt_av1_archive_prm_deinit(&map);
     EB_DELETE(source);
 }
 

@@ -301,6 +301,11 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     }
 
     if (src->bit_depth == EB_EIGHT_BIT) {
+        for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
+            if (src->buffer_bit_inc[plane]) {
+                return EB_ErrorBadParameter;
+            }
+        }
         view->y8 = src->y_buffer;
         view->u8 = src->u_buffer;
         view->v8 = src->v_buffer;
@@ -312,7 +317,7 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
             return EB_ErrorBadParameter;
         }
         for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
-            if (src->buffer[plane] && !src->buffer_bit_inc[plane]) {
+            if ((src->buffer[plane] != NULL) != (src->buffer_bit_inc[plane] != NULL)) {
                 return EB_ErrorBadParameter;
             }
         }
@@ -349,6 +354,12 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
         view->v16 = v_base ? v_base + (src->border >> ss_x) +
             (size_t)src->v_stride * (src->border >> ss_y) : NULL;
     } else {
+        /* A packed descriptor must not carry split bit-increment planes. */
+        for (uint32_t plane = 0; plane < MAX_PLANES; ++plane) {
+            if (src->buffer_bit_inc[plane]) {
+                return EB_ErrorBadParameter;
+            }
+        }
         view->y16 = (const uint16_t*)src->y_buffer;
         view->u16 = (const uint16_t*)src->u_buffer;
         view->v16 = (const uint16_t*)src->v_buffer;

@@ -19,6 +19,7 @@ typedef struct ArchivePrmHistory {
     uint32_t sample_width;
     uint32_t sample_height;
     uint8_t  bit_depth;
+    uint8_t  color_range;
     bool     valid;
     uint64_t picture_number;
     uint16_t* samples;
@@ -38,6 +39,11 @@ typedef struct ArchivePrmFrameView {
     uint32_t        u_stride;
     uint32_t        v_stride;
     uint8_t         bit_depth;
+    uint8_t         color_range;
+    bool            color_range_provided;
+    uint32_t        luma_black_code;
+    uint32_t        luma_code_range;
+    uint32_t        chroma_code_range;
 } ArchivePrmFrameView;
 
 static uint16_t archive_prm_load(const uint8_t* p8, const uint16_t* p16,
@@ -62,6 +68,34 @@ static uint32_t archive_prm_variance(const uint64_t sum, const uint64_t sum_sq, 
     const uint64_t variance = mean_sq > mean * mean ? mean_sq - mean * mean : 0;
     return variance > UINT32_MAX ? UINT32_MAX : (uint32_t)variance;
 }
+
+static uint32_t archive_prm_normalize_level(uint32_t value, uint32_t black_code, uint32_t code_range) {
+    if (value <= black_code) {
+        return 0;
+    }
+    if (value >= black_code + code_range) {
+        return 255;
+    }
+    return (uint32_t)(((uint64_t)(value - black_code) * 255 + code_range / 2) / code_range);
+}
+
+static uint32_t archive_prm_normalize_activity(uint64_t activity, uint32_t code_range) {
+    if (!code_range) {
+        return 0;
+    }
+    const uint64_t normalized = (activity * 255 + code_range / 2) / code_range;
+    return normalized > UINT32_MAX ? UINT32_MAX : (uint32_t)normalized;
+}
+
+static uint32_t archive_prm_normalize_variance(uint32_t variance, uint32_t code_range) {
+    if (!code_range) {
+        return 0;
+    }
+    const uint64_t denominator = (uint64_t)code_range * code_range;
+    const uint64_t normalized = ((uint64_t)variance * 65025 + denominator / 2) / denominator;
+    return normalized > UINT32_MAX ? UINT32_MAX : (uint32_t)normalized;
+}
+
 
 static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
                                           uint32_t x0, uint32_t y0,
@@ -108,13 +142,14 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     const uint32_t variance = archive_prm_variance(sum, sum_sq, sample_count);
     const uint32_t mean_gradient = gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
     const uint32_t mean_laplacian = laplacian_count ? (uint32_t)(laplacian_sum / laplacian_count) : 0;
-    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
-    const uint32_t mean8 = mean / scale;
-    const uint32_t variance8 = variance / (scale * scale);
-    const uint32_t gradient8 = mean_gradient / scale;
-    const uint32_t laplacian8 = mean_laplacian / scale;
+    const uint32_t mean8 =
+        archive_prm_normalize_level(mean, view->luma_black_code, view->luma_code_range);
+    const uint32_t variance8 = archive_prm_normalize_variance(variance, view->luma_code_range);
+    const uint32_t gradient8 = archive_prm_normalize_activity(mean_gradient, view->luma_code_range);
+    const uint32_t laplacian8 = archive_prm_normalize_activity(mean_laplacian, view->luma_code_range);
 
     cell->mean_luma = mean > UINT16_MAX ? UINT16_MAX : (uint16_t)mean;
+    cell->normalized_mean_luma = (uint8_t)mean8;
     cell->luma_variance = variance;
     cell->mean_abs_gradient = mean_gradient > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_gradient;
     cell->mean_abs_laplacian = mean_laplacian > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_laplacian;
@@ -125,7 +160,10 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
     const uint32_t shadow_darkness = mean8 < 96 ? (96 - mean8) * 255 / 96 : 0;
     const uint32_t shadow_structure = cell->edge_risk;
     cell->shadow_risk = (uint8_t)(shadow_darkness * shadow_structure / 255);
-    cell->confidence = (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
+    cell->sample_coverage =
+        (uint8_t)(sample_count * 255 / (SVT_AV1_ARCHIVE_PRM_CELL_SIZE * SVT_AV1_ARCHIVE_PRM_CELL_SIZE));
+    cell->confidence = (uint8_t)(cell->sample_coverage *
+        (view->color_range_provided ? 255u : 224u) / 255u);
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_LUMA_VALID |
         SVT_AV1_ARCHIVE_PRM_EDGE_VALID | SVT_AV1_ARCHIVE_PRM_TEXTURE_VALID |
         SVT_AV1_ARCHIVE_PRM_SHADOW_VALID;
@@ -171,15 +209,20 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
     const uint64_t chroma_variance = ((uint64_t)variance_u + variance_v) / 2;
     cell->chroma_variance = chroma_variance > UINT32_MAX ? UINT32_MAX : (uint32_t)chroma_variance;
 
-    const uint32_t scale = view->bit_depth > 8 ? (1u << (view->bit_depth - 8)) : 1u;
-    const uint32_t chroma_variance8 = cell->chroma_variance / (scale * scale);
+    const uint32_t chroma_variance8 =
+        archive_prm_normalize_variance(cell->chroma_variance, view->chroma_code_range);
     cell->chroma_risk = archive_prm_clamp_risk(chroma_variance8 / 32);
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
 }
 
 static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
+                                            const SvtAv1ArchivePrmMetadata* metadata,
                                             ArchivePrmFrameView* view,
                                             uint16_t** scratch_ptr) {
+    if (!metadata || (metadata->color_range != EB_CR_STUDIO_RANGE &&
+                      metadata->color_range != EB_CR_FULL_RANGE)) {
+        return EB_ErrorBadParameter;
+    }
     memset(view, 0, sizeof(*view));
     *scratch_ptr = NULL;
 
@@ -187,6 +230,19 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->u_stride = src->u_stride;
     view->v_stride = src->v_stride;
     view->bit_depth = (uint8_t)src->bit_depth;
+    view->color_range = (uint8_t)metadata->color_range;
+    view->color_range_provided = metadata->color_range_provided;
+
+    const uint32_t scale = src->bit_depth > 8 ? (1u << (src->bit_depth - 8)) : 1u;
+    if (metadata->color_range == EB_CR_FULL_RANGE) {
+        view->luma_black_code = 0;
+        view->luma_code_range = 255u * scale;
+        view->chroma_code_range = 255u * scale;
+    } else {
+        view->luma_black_code = 16u * scale;
+        view->luma_code_range = 219u * scale;
+        view->chroma_code_range = 224u * scale;
+    }
 
     if (src->bit_depth == EB_EIGHT_BIT) {
         view->y8 = src->y_buffer;

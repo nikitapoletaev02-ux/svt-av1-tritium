@@ -661,7 +661,7 @@ The project is not complete merely because it produces smaller files, scores hig
 
 ---
 
-## 11. Implementation progress (2026-12-25)
+## 11. Implementation progress (2026-12-26)
 
 ### P0.1 — ROI rare-offset grouping
 
@@ -827,163 +827,169 @@ Validation:
 
 ### P1.1 — Source-derived multi-axis PRM features
 
-**Code:** draft stacked PR [#6](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/6)
+**Code:** draft stacked PR [#6](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/6)  
 **Branch:** `p1-1-perceptual-risk-map`, based on P1.0.
 
 Implemented:
-- Add a 16x16-cell source-derived PRM map stored per PCS object and built at Picture Analysis start from the immutable source snapshot.
-- Record per-cell mean luma, luma variance, mean absolute gradient, mean absolute Laplacian response, and chroma variance.
-- Calculate separate provisional shadow, texture/high-frequency, edge, and chroma risk indicators.
-- Add spatial confidence and per-axis validity flags. Temporal risk remains explicitly invalid in this single-frame pass.
-- For split 10-bit input, use SVT's existing `svt_aom_pack_highbd_pic()` to reconstruct native-depth samples before analysis; packed high-bit-depth descriptors are read directly.
-- Reuse the risk-map cell allocation when the number of cells is unchanged and release it with the PCS object.
-- Add unit cases for flat fields, dark gradients, checkerboard texture, chroma activity, split and packed 10-bit, and cell-buffer reuse.
+- Build a 16×16 source-derived PRM map at the beginning of Picture Analysis from the immutable native-depth source.
+- Record mean luma, luma variance, absolute gradient, absolute Laplacian response, chroma variance, and mean U/V chroma gradient.
+- Preserve lower-tail shadow structure using normalized p10 luma, dark-pixel fraction, and gradient measured specifically where either edge endpoint lies in a dark region.
+- Extend luma gradient/Laplacian and chroma-gradient neighborhoods across PRM cell boundaries; edges aligned to a cell boundary remain visible.
+- Store independent provisional shadow, texture, edge, and chroma risks, geometric confidence, and per-axis validity.
+- Split 10-bit input is reconstructed with the existing SVT packer; packed HBD is read directly. Scratch layout is border-aware and allocation arithmetic is guarded.
+- Add tests for all-black p10, sparse dark detail in a bright cell, thin edges at cell boundaries, flat fields, gradients, checkerboard texture, chroma activity, HBD, and map-buffer reuse.
 
-Interpretation limits:
-- Risk-score multipliers are provisional engineering heuristics, not calibrated visual-quality thresholds.
-- The feature map is diagnostic only. It does not yet adjust QP, lambda, partition search, filters, or recode behavior.
-- An unavailable temporal score is not evidence of zero temporal risk; its validity mask remains unset.
+Limits:
+- Risk multipliers are engineering heuristics, not calibrated human-visibility thresholds.
+- PRM is diagnostic only; it does not affect QP, lambda, partitioning, filters, or recode.
+- Temporal risk is unavailable in the single-frame pass and remains invalid.
 
 Validation:
-- Static call-order and ownership inspection completed.
-- Unit tests are registered but have not been executed.
-- Full C/C++ build, ASan/UBSan, E2E decode, high-resolution memory profiling, and subjective calibration remain pending.
+- Static source/call-order/ownership review completed.
+- Unit tests are registered but not run. Full C/C++ build, GoogleTest, ASan/UBSan, E2E, high-resolution memory profiling, and subjective calibration remain pending.
 
 ### P1.2 — Tail-aware independent PRM summaries
 
-**Code:** draft stacked PR [#7](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/7)
-**Branch:** `p1-2-prm-tail-aware-summary`, based on P1.1.
+**Code:** draft stacked PR [#7](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/7)  
+**Branch:** `p1-2-prm-tail-aware-summary`, based on P1.1 and explicitly merged with the latest P1.1 spatial refinements.
 
 Implemented:
 - Add separate frame summaries for shadow, texture, edge, chroma, and temporal axes.
-- Each valid axis records valid-cell count, mean, p95, p99, p99.9, maximum, number of cells strictly above p99, and multiplicity of the maximum.
-- Percentiles are computed from exact 256-bin histograms with ceiling rank semantics.
-- Only cells whose feature-validity mask includes the axis contribute to that axis summary.
-- Axes remain independent. No scalar composite risk score is created.
-- Temporal summary remains invalid when no temporal feature was measured.
-- Add synthetic tests where one extreme cell exists among 100 low-risk cells; verify the low mean does not erase its p99.9/max/tail count.
+- For each valid axis record valid-cell count, mean, p95, p99, p99.9, maximum, strict count above p99, and multiplicity of the maximum.
+- Compute percentiles from exact 256-bin histograms with ceiling-rank semantics.
+- Only cells whose per-axis validity bit is set contribute. Axes are not combined into a scalar.
+- Temporal summary remains invalid when temporal data has not been measured.
+- Retain P1.1 lower-tail shadow features, cross-cell spatial neighborhoods, chroma-gradient measurements, and their regression tests.
+- Add synthetic coverage proving that one extreme cell among 100 low-risk cells survives p99.9/max/tail count despite a low mean.
 
-Interpretation limits:
-- Summary statistics are diagnostic only and do not change encoder decisions.
-- Percentiles are cell-based, not pixel-count weighted. Cell confidence remains available for future weighting studies.
-- Risk indicators still need blinded subjective calibration and a content regression corpus.
+Limits:
+- Summaries are diagnostic only; no encoder decision changes.
+- Percentiles are cell-based rather than pixel-count weighted. Per-cell confidence remains available for later weighting studies.
+- All risk features still need blinded subjective calibration and a held-out corpus.
 
 Validation:
-- Static source review completed; full C/C++ build and GoogleTest have not run.
+- Static source/merge review completed; full C/C++ build and GoogleTest have not run.
 - E2E, high-resolution memory profiling, and subjective calibration remain pending.
 
 ### P1.3 — Compact block-matched temporal PRM proxy
 
-**Code:** draft stacked PR [#8](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/8)
+**Code:** draft stacked PR [#8](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/8)  
 **Branch:** `p1-3-temporal-prm-proxy`, based on P1.2.
 
 Implemented:
-- Keep one compact previous-source luma history per EncodeContext. It stores one native-depth `uint16_t` sample per 2×2 source region (one quarter of the original sample count).
-- Each 16×16 PRM cell uses local block matching over a ±4 source-pixel search window to calculate a best mean-absolute residual against the prior frame.
-- Store the result as a provisional temporal residual score; recompute independent axis summaries after the temporal values are attached.
-- Protect history updates with an EncodeContext-owned mutex and release the history buffer in the EncodeContext destructor.
-- Only mark temporal risk valid for consecutive picture numbers with unchanged dimensions and bit depth. First frame, gaps, geometry/bit-depth changes re-prime the history. Overlay pictures are skipped.
-- Reject invalid source descriptors and PRM maps whose geometry does not match the current source.
-- Add unit cases for static-frame zero residual, large source change, small translation, split 10-bit history, frame-number gaps, and resolution changes.
+- Keep a compact previous-source luma history per EncodeContext: one native-depth sample per 2×2 source region.
+- Each 16×16 PRM cell performs local block matching within a ±4 source-pixel search and records a provisional best mean-absolute residual.
+- Re-prime on POC gaps and geometry/bit-depth changes. First frame and re-prime frames leave temporal risk invalid.
+- Recompute independent axis summaries after temporal values are attached.
+- Retain P1.1/P1.2 spatial features and independent summaries.
+
+Concurrency correction:
+- An initial PA-stage history update was unsafe: Picture Analysis is multi-threaded and can finish pictures out of display order. A mutex alone did not guarantee POC order.
+- History is now updated only in the serialized Picture Decision reorder path, immediately after the next display-order POC is assigned. PA computes only the source snapshot and spatial PRM.
+- The PD error path releases the current results wrapper before propagating a temporal-history error.
+
+Regression coverage:
+- Unit case sends POC 10 → 12 → 11 → 13 and requires temporal validity to remain unset across out-of-order/gapped transitions.
+- E2E case uses archival mode with five-way picture parallelism, reconstruction, and an independent AV1 decoder.
+- Static-frame, scene-change, small-translation, split-HBD, resolution-change, and POC-gap cases remain.
 
 Limits:
-- This is a small local block-matching proxy, not AV1 motion estimation and not a validated motion model. Large motion, occlusions, scene cuts, repeated textures, and sampling aliasing can affect the result.
-- Temporal features remain diagnostic only and do not affect encoder decisions.
-- The history adds one quarter-resolution plane in 16-bit storage, in addition to the full-resolution per-PCS source snapshots.
+- This is a local block-matching proxy, not AV1 motion estimation. Large motion, occlusion, scene cuts, repeated texture, and aliasing can affect it.
+- Temporal features remain diagnostic-only.
 
 Validation:
-- Static lifecycle and lock review completed. An initial history update in PA was found unsafe because PA may finish pictures out of display order; it has been moved to the serialized PD reorder queue immediately after ordered POC assignment.
-- Added an out-of-order POC unit regression (10 → 12 → 11 → 13) that requires temporal validity to remain unset across gaps/out-of-order updates.
-- Added an E2E scenario with archival mode, five-way picture parallelism, reconstruction, and an independent AV1 decoder.
-- The PD error path releases the current PictureAnalysisResults wrapper before propagating a temporal-history failure.
-- A small Python numeric check confirms the synthetic +2-pixel translation maps to a zero residual in the intended test cell; this is not a C/C++ runtime test.
-- GoogleTest, full build, sanitizers, end-to-end decode, high-resolution memory profiling, and subjective calibration remain pending.
+- Static call-order, ownership, lock, and error-path review completed.
+- Unit/E2E tests have not run. Full build, sanitizers, independent decoder, high-resolution memory profiling, and subjective calibration remain pending.
 
 ### P1.4 — Color-range-aware PRM normalization
 
-**Code:** draft stacked PR [#9](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/9)
+**Code:** draft stacked PR [#9](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/9)  
 **Branch:** `p1-4-color-range-aware-prm`, based on P1.3.
 
 Implemented:
-- Pass `EbColorRange` and `color_range_provided` from the encoder's static configuration into spatial and temporal PRM analysis.
-- Normalize luma level/activity/variance using the active luma span. Studio range uses Y 16–235; full range uses the exact full code maximum `(1 << bit_depth) - 1`.
-- Normalize chroma variance against the nominal chroma span. Studio range uses UV 16–240; full range uses the full code range.
-- Keep raw luma mean and add normalized mean luma to each cell.
-- Store the configured range and whether it was explicitly supplied in the PRM map. Default non-explicit metadata remains distinguishable from user-provided range.
-- Keep per-cell confidence as geometric sample-coverage confidence; do not fold an arbitrary metadata confidence penalty into it.
-- Re-prime temporal history when the actual color-range value changes. The temporal function rejects metadata that differs from the spatial PRM map.
-- Add tests for explicit studio/full normalization, implicit default metadata, and temporal re-prime on range changes.
-- Add E2E cases that set `ColorRange=full` and `ColorRange=studio` with archival snapshot enabled.
-- Extend luma gradient and Laplacian neighborhoods across 16×16 PRM cell borders with a one-pixel halo; add a synthetic hard-edge regression exactly on the cell boundary.
+- Pass `EbColorRange` and explicit/default provenance into spatial and temporal PRM analysis.
+- Normalize luma level/activity/variance using the active range: studio Y 16–235 scaled to bit depth, full range 0..(2^bit_depth−1).
+- Normalize chroma variance, gradients, and neutral excursion using the corresponding active code span.
+- Preserve raw mean luma and raw U/V spatial gradient, with normalized features stored separately.
+- Calculate p10 luma, dark-pixel fraction, and dark-region gradient in normalized active-range space. This prevents frame-average brightness from hiding a small structured shadow region.
+- Keep per-cell confidence geometric; color-range provenance is recorded separately.
+- Re-prime temporal history when actual color-range metadata changes.
+- Retain luma/chroma cross-cell halos and the ordered-PD temporal-history correction from P1.3.
+- Add tests for full/studio normalization, sparse dark features under both ranges, exact-black p10, and range-change re-prime; E2E range cases are included.
 
 Interpretation:
-- The analyzer uses the configured range; it does not infer full/studio range from pixels. When not explicitly supplied, the default studio range is used and the map records that it was implicit.
-- This metadata normalization changes only internal risk features; no color conversion or bitstream signaling is added by this PR.
-- Risk values remain provisional and diagnostic. They do not affect encoder decisions.
+- Range is taken from metadata, not inferred from pixels. Missing explicit metadata remains distinguishable from user-provided range.
+- This changes internal PRM features only; it does not perform color conversion or add bitstream signaling.
+- Risk values remain provisional and diagnostic-only.
 
 Validation:
-- Static API/config propagation and exact code-range arithmetic review completed.
-- PR #9 currently reports mergeable/clean; GitHub Actions returned no workflow runs for the draft head.
-- Unit tests and E2E range cases are registered but not executed. Full build, sanitizers, independent decoder, memory/performance profiling, and subjective calibration remain pending.
+- Static API/config propagation and code-range arithmetic reviewed.
+- Unit/E2E tests have not run; full build, sanitizers, independent decoding, memory/performance profiling, and subjective calibration remain pending.
 
 ### P1.5 — PRM feature sensitivity corpus and calibration protocol
 
-**Code:** draft stacked PR [#10](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/10)
+**Code:** draft stacked PR [#10](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/10)  
 **Branch:** `p1-5-prm-sensitivity-corpus`, based on P1.4.
 
 Implemented:
-- Add deterministic sensitivity tests using paired synthetic source/degraded frames.
-- Verify that removal of high-frequency luma texture lowers texture and edge summaries.
-- Verify that quantizing a smooth dark gradient into visible bands raises texture response while retaining a shadow response.
-- Verify that smoothing chroma spatial variation reduces the chroma summary.
-- Add `Docs/PRM_CALIBRATION_PROTOCOL.md` covering implementation freeze, paired source/degradation corpora, blinded A/B judgments, axis-specific calibration, held-out validation, reproducibility manifests, and acceptance gates.
+- Add deterministic paired synthetic source/degradation tests for luma texture, dark-gradient banding, and chroma smoothing.
+- Verify feature direction and axis isolation; these are sensitivity regressions, not human-visibility thresholds.
+- Add `Docs/PRM_CALIBRATION_PROTOCOL.md`: implementation freeze, paired corpus design, blind A/B judgments, axis-specific threshold calibration, held-out validation, reproducibility manifests, and acceptance gates.
+- Carry P1.1–P1.4 refinements, including lower-tail shadow metrics, cross-cell neighborhoods, temporal POC ordering, and color-range normalization.
 
 Limits:
-- The synthetic tests check feature direction only; they do not establish human visibility thresholds.
-- No numeric risk threshold, per-axis quality limit, or QUALITY-to-QP mapping is introduced.
-- The PRM remains diagnostic; no encoder tool or bit allocation decision is modified.
+- No numeric perceptual threshold, per-axis quality limit, or QUALITY-to-QP mapping is introduced.
+- No encoder tool or bit-allocation decision is modified.
+- Human-rated source/degradation pairs have not yet been collected.
 
 Validation:
-- CMake registration and source structure reviewed statically.
-- GoogleTest has not been run. Human-rated source/degradation pairs have not been collected; no subjective calibration is claimed.
-- Full build, sanitizers, independent decode, memory/performance profiling remain pending.
+- CMake/test structure reviewed statically.
+- GoogleTest and any human study have not run; full build, sanitizers, E2E, independent decode, and performance profiling remain pending.
 
 ### P1.6 — Chroma excursion and spatial-edge PRM features
 
-**Code:** draft stacked PR [#11](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/11)
+**Code:** draft stacked PR [#11](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/11)  
 **Branch:** `p1-6-chroma-spatial-prm`, based on P1.5.
 
 Implemented:
-- Store raw mean absolute U/V gradient and raw mean absolute deviation from neutral chroma code per PRM cell.
-- Compute U/V horizontal and vertical gradients with a one-chroma-sample halo across PRM cell boundaries.
-- Normalize chroma gradient and excursion using the active color range at native bit depth. Studio range uses the scaled neutral code 128 and nominal half-range 112; full range uses the midpoint and half of the exact full code span.
-- Compose provisional chroma risk as the maximum response from variance, spatial gradient, and neutral-code excursion; preserve the three raw measurements separately.
-- Add tests for uniform saturated chroma with zero within-cell variance, neutral chroma, chroma smoothing, and a chroma edge exactly on a PRM cell boundary.
-- Extend the calibration protocol with chroma excursion and spatial boundary changes.
+- Store raw mean absolute U/V gradient and raw mean absolute deviation from the range-specific neutral chroma code per PRM cell.
+- Compute U/V gradients with a one-chroma-sample halo across PRM cell boundaries.
+- Normalize gradient and neutral excursion using bit-depth- and range-specific values: studio neutral 128×scale/nominal half-range 112×scale; full range uses the midpoint and half of its exact code span.
+- Compose provisional chroma risk as the maximum response from variance, spatial gradient, and neutral excursion; keep raw measurements separately.
+- Preserve P1.1 lower-tail shadow features, P1.2 independent tail summaries, and P1.3 ordered-PD temporal history.
+- Add tests for flat neutral chroma, uniform saturated chroma with low local variance, chroma smoothing, and a boundary-aligned chroma transition.
 
-Interpretation limits:
+Limits:
 - This represents source chroma information, not chroma reconstruction error or a color-difference metric.
-- The max-of-components mapping is provisional and diagnostic-only. It does not change chroma QP or encoder decisions.
-- Human-rated saturated-color and chroma-boundary pairs remain required for calibration.
+- The max-of-components mapping remains provisional and diagnostic-only; it does not change chroma QP or other encoder decisions.
+- Human-rated saturated-color and chroma-boundary pairs are still required.
 
 Validation:
-- Static source review completed for range normalization and one-sample chroma halo.
-- Tests are registered but not run; full build, sanitizers, E2E, decoder checks, profiling, and subjective calibration remain pending.
+- Static source review completed.
+- Tests have not run; full build, sanitizers, E2E, decoder checks, profiling, and subjective calibration remain pending.
 
 ### P1.7 — Odd-dimension chroma preservation in immutable snapshots
 
-**Code:** draft stacked PR [#12](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/12)
+**Code:** draft stacked PR [#12](https://github.com/nikitapoletaev02-ux/svt-av1-tritium/pull/12)  
 **Branch:** `p1-7-odd-dimension-source-snapshot`, based on P1.6.
 
 Finding:
-- `archive_source.c` previously used floor division for chroma plane copy width/height. SVT descriptors use ceil-divided dimensions for subsampled formats, so an odd-sized 4:2:0 or 4:2:2 source could lose the final chroma sample row/column in the archival snapshot.
+- Snapshot copy previously used floor division for subsampled chroma plane dimensions, while SVT descriptors use ceil-divided dimensions. Odd-sized 4:2:0/4:2:2 sources could lose the final chroma row/column.
 
 Implemented:
-- Compute each plane's visible width/height with ceil division by that plane's subsampling factors.
-- Preserve the corrected chroma width for both packed/base samples and split bit-increment copy rows.
-- Generalize unit-test source helpers to odd dimensions and 4:2:0/4:2:2/4:4:4 layouts.
-- Add odd 19×15 tests for 4:2:0 split 10-bit (including final bit-increment byte), 4:2:2 packed 10-bit, and 4:4:4 8-bit.
+- Compute each plane's visible dimensions using ceil division by its subsampling factors.
+- Preserve the final split 10-bit bit-increment byte for odd chroma widths.
+- Add tests for odd 19×15 4:2:0 split 10-bit (including final chroma/bit-increment sample), 4:2:2 packed 10-bit, and 4:4:4 8-bit.
+- Carry P1.1–P1.6 features, including ordered temporal history, range-aware shadow metrics, chroma gradient/excursion, and percentile tails.
 
 Validation:
-- Static comparison to `svt_picture_buffer_desc_ctor()` confirms ceil-divided visible chroma geometry.
-- Tests are registered but not executed; full build, GoogleTest, ASan/UBSan, E2E, and odd-resolution memory profiling remain pending.
+- Static copy-boundary review against the SVT picture-buffer descriptor geometry completed.
+- Tests have not run; full build, GoogleTest, ASan/UBSan, E2E, odd-resolution memory profiling, and subjective calibration remain pending.
+
+### Cross-stage validation status (2026-12-26)
+
+- P1.0–P1.7 are represented by draft stacked PRs #5–#12. Their branch ancestry has been synchronized so each downstream branch includes the latest preceding branch head.
+- At the last GitHub status check, PR #5 and #6 were `mergeable=true / clean`. PR #7–#12 returned `mergeable=unknown`; that is not a conflict result and is not a successful mergeability check.
+- No `pull_request` GitHub Actions workflow runs were returned for the inspected P1 PR head commits. CI has not been shown to pass.
+- None of the new GoogleTest/E2E targets, full C/C++ builds, integrated ASan/UBSan, independent decoder checks, high-resolution memory profiles, or blinded subjective studies have been executed in the current environment.
+- Main remains unchanged. All P1 changes remain on feature branches and open draft PRs.

@@ -40,7 +40,6 @@ typedef struct ArchivePrmFrameView {
     uint32_t        v_stride;
     uint8_t         bit_depth;
     uint8_t         color_range;
-    bool            color_range_provided;
     uint32_t        luma_black_code;
     uint32_t        luma_code_range;
     uint32_t        chroma_code_range;
@@ -229,7 +228,6 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->v_stride = src->v_stride;
     view->bit_depth = (uint8_t)src->bit_depth;
     view->color_range = (uint8_t)metadata->color_range;
-    view->color_range_provided = metadata->color_range_provided;
 
     const uint32_t scale = src->bit_depth > 8 ? (1u << (src->bit_depth - 8)) : 1u;
     if (metadata->color_range == EB_CR_FULL_RANGE) {

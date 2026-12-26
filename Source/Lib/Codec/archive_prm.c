@@ -518,7 +518,13 @@ EbErrorType svt_av1_archive_prm_prepare_temporal_samples(
         samples->sample_height == sample_height;
     if (!same_layout) {
         uint16_t* new_samples = NULL;
-        EB_MALLOC_ARRAY(new_samples, sample_count);
+        EB_MALLOC_ARRAY_NO_CHECK(new_samples, sample_count);
+        if (!new_samples) {
+            if (scratch) {
+                EB_FREE_ARRAY(scratch);
+            }
+            return EB_ErrorInsufficientResources;
+        }
         EB_FREE_ARRAY(samples->samples);
         samples->samples = new_samples;
     }

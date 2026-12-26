@@ -5512,7 +5512,7 @@ EbErrorType svt_aom_picture_decision_kernel_iter(void* context) {
                 &enc_ctx->archive_prm_history, pcs->picture_number, &prm_metadata);
             svt_release_mutex(enc_ctx->archive_prm_history_mutex);
             if (temporal_err != EB_ErrorNone) {
-                SVT_ERROR("Unable to update ordered archival temporal risk history\\n");
+                SVT_ERROR("Unable to update ordered archival temporal risk history\n");
                 svt_release_object(in_results_wrapper_ptr);
                 return temporal_err;
             }

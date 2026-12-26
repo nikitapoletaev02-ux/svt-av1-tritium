@@ -38,6 +38,8 @@ typedef struct ArchivePrmFrameView {
     uint32_t        y_stride;
     uint32_t        u_stride;
     uint32_t        v_stride;
+    uint32_t        visible_width;
+    uint32_t        visible_height;
     uint8_t         bit_depth;
     uint8_t         color_range;
     uint32_t        luma_black_code;
@@ -110,18 +112,22 @@ static void archive_prm_analyze_luma_cell(const ArchivePrmFrameView* view,
             sum_sq += (uint64_t)value * value;
             ++sample_count;
 
-            if (x + 1 < x1) {
+            /* Include the neighbor across a 16x16 PRM cell boundary. */
+            if (x + 1 < view->visible_width) {
                 const uint16_t right = archive_prm_load(view->y8, view->y16, view->y_stride, x + 1, y);
                 gradient_sum += archive_prm_abs_diff(value, right);
                 ++gradient_count;
             }
-            if (y + 1 < y1) {
+            /* Include the neighbor across a 16x16 PRM cell boundary. */
+            if (y + 1 < view->visible_height) {
                 const uint16_t down = archive_prm_load(view->y8, view->y16, view->y_stride, x, y + 1);
                 gradient_sum += archive_prm_abs_diff(value, down);
                 ++gradient_count;
             }
 
-            if (x > x0 && x + 1 < x1 && y > y0 && y + 1 < y1) {
+            /* Use a one-pixel halo so edge responses survive PRM cell boundaries. */
+            if (x > 0 && x + 1 < view->visible_width &&
+                y > 0 && y + 1 < view->visible_height) {
                 const uint16_t left  = archive_prm_load(view->y8, view->y16, view->y_stride, x - 1, y);
                 const uint16_t right = archive_prm_load(view->y8, view->y16, view->y_stride, x + 1, y);
                 const uint16_t up    = archive_prm_load(view->y8, view->y16, view->y_stride, x, y - 1);
@@ -226,6 +232,8 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->y_stride = src->y_stride;
     view->u_stride = src->u_stride;
     view->v_stride = src->v_stride;
+    view->visible_width = src->width;
+    view->visible_height = src->height;
     view->bit_depth = (uint8_t)src->bit_depth;
     view->color_range = (uint8_t)metadata->color_range;
 

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 #include "archive_prm.h"
 #include "archive_source.h"
@@ -440,6 +441,25 @@ TEST(ArchivePrmColorRangeTest, NormalizesLumaUsingExplicitStudioAndFullRanges) {
     destroy_map(&studio_map);
     destroy_map(&full_map);
     destroy_map(&implicit_map);
+    EB_DELETE(source);
+}
+
+TEST(ArchivePrmColorRangeTest, LowerLumaPercentileCanBeExactlyBlack) {
+    EbPictureBufferDesc* source = nullptr;
+    ASSERT_EQ(create_test_picture(&source, EB_EIGHT_BIT, false), EB_ErrorNone);
+    ASSERT_NE(source, nullptr);
+    fill_luma(source, false, false);
+    std::memset(source->y_buffer, 0, (size_t)source->y_stride * source->height);
+
+    const SvtAv1ArchivePrmMetadata studio = {EB_CR_STUDIO_RANGE, true};
+    SvtAv1ArchivePrmMap map = {};
+    ASSERT_EQ(svt_av1_archive_prm_analyze_with_metadata(source, &studio, &map), EB_ErrorNone);
+    EXPECT_EQ(map.cells[0].p10_luma, 0);
+    EXPECT_EQ(map.cells[0].dark_pixel_fraction, 255);
+    EXPECT_EQ(map.cells[0].shadow_gradient, 0);
+    EXPECT_EQ(map.cells[0].shadow_risk, 0);
+
+    destroy_map(&map);
     EB_DELETE(source);
 }
 

@@ -4861,10 +4861,17 @@ static void copy_api_from_app(SequenceControlSet* scs, EbSvtAv1EncConfiguration*
     scs->static_config.mc_denoise_comp_sharp = config_struct->mc_denoise_comp_sharp;
     scs->static_config.mc_denoise_fast       = config_struct->mc_denoise_fast;
     scs->static_config.mc_denoise_mem_limit  = config_struct->mc_denoise_mem_limit;
-    scs->static_config.archive_quality       = config_struct->archive_quality;
-    if (scs->static_config.archive_quality) {
-        SVT_WARN("--archive-quality retains a native-depth source snapshot per PictureParentControlSet pool object. "
-                 "Memory use can increase substantially at high resolutions and parallelism.\n");
+    scs->static_config.archive_quality_preserve_source =
+        config_struct->archive_quality_preserve_source;
+    scs->static_config.archive_quality =
+        config_struct->archive_quality || config_struct->archive_quality_preserve_source;
+    if (scs->static_config.archive_quality_preserve_source) {
+        SVT_WARN("--archive-quality-preserve-source retains one full native-depth YUV source frame per "
+                 "PictureParentControlSet pool object; memory use can increase substantially at high "
+                 "resolutions and parallelism.\n");
+    } else if (scs->static_config.archive_quality) {
+        SVT_WARN("--archive-quality uses compact PRM features and quarter-resolution temporal luma samples; "
+                 "full source frames are not retained after Picture Analysis.\n");
     }
     if (scs->static_config.mc_denoise && scs->static_config.film_grain_denoise_strength > 0) {
         SVT_WARN(

@@ -1491,6 +1491,16 @@ typedef struct EbSvtAv1EncConfiguration {
      */
     bool archive_quality;
 
+    /**
+     * @brief Retain the full immutable source picture for a future post-decode
+     * archival quality guard. When false, PRM features are extracted directly
+     * from the unmodified input at Picture Analysis start and only quarter-
+     * resolution native-depth luma samples are kept for temporal analysis.
+     * 0: disabled (default, compact mode)
+     * 1: keep one full source frame per PictureParentControlSet pool object
+     */
+    bool archive_quality_preserve_source;
+
     /* The padding reserve is exhausted; this public struct no longer keeps
      * ABI compatibility with older releases. */
 } EbSvtAv1EncConfiguration;

@@ -40,11 +40,15 @@ typedef struct ArchivePrmFrameView {
     uint32_t        v_stride;
     uint32_t        visible_width;
     uint32_t        visible_height;
+    uint32_t        chroma_visible_width;
+    uint32_t        chroma_visible_height;
     uint8_t         bit_depth;
     uint8_t         color_range;
     uint32_t        luma_black_code;
     uint32_t        luma_code_range;
     uint32_t        chroma_code_range;
+    uint32_t        chroma_center_code;
+    uint32_t        chroma_excursion_range;
 } ArchivePrmFrameView;
 
 static uint16_t archive_prm_load(const uint8_t* p8, const uint16_t* p16,
@@ -189,7 +193,8 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
     const uint32_t cx1 = (x1 + ((1u << ss_x) - 1)) >> ss_x;
     const uint32_t cy1 = (y1 + ((1u << ss_y) - 1)) >> ss_y;
     uint64_t sum_u = 0, sum_sq_u = 0, sum_v = 0, sum_sq_v = 0;
-    uint32_t count = 0;
+    uint64_t gradient_sum = 0, excursion_sum = 0;
+    uint32_t count = 0, gradient_count = 0, excursion_count = 0;
 
     for (uint32_t y = cy0; y < cy1; ++y) {
         for (uint32_t x = cx0; x < cx1; ++x) {
@@ -199,11 +204,34 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
             sum_sq_u += (uint64_t)u * u;
             sum_v += v;
             sum_sq_v += (uint64_t)v * v;
+            excursion_sum += archive_prm_abs_diff(u, (uint16_t)view->chroma_center_code);
+            excursion_sum += archive_prm_abs_diff(v, (uint16_t)view->chroma_center_code);
+            excursion_count += 2;
             ++count;
+
+            /* Chroma gradients also cross PRM cell boundaries through a one-sample halo. */
+            if (x + 1 < view->chroma_visible_width) {
+                const uint16_t u_right =
+                    archive_prm_load(view->u8, view->u16, view->u_stride, x + 1, y);
+                const uint16_t v_right =
+                    archive_prm_load(view->v8, view->v16, view->v_stride, x + 1, y);
+                gradient_sum += archive_prm_abs_diff(u, u_right);
+                gradient_sum += archive_prm_abs_diff(v, v_right);
+                gradient_count += 2;
+            }
+            if (y + 1 < view->chroma_visible_height) {
+                const uint16_t u_down =
+                    archive_prm_load(view->u8, view->u16, view->u_stride, x, y + 1);
+                const uint16_t v_down =
+                    archive_prm_load(view->v8, view->v16, view->v_stride, x, y + 1);
+                gradient_sum += archive_prm_abs_diff(u, u_down);
+                gradient_sum += archive_prm_abs_diff(v, v_down);
+                gradient_count += 2;
+            }
         }
     }
 
-    if (!count) {
+    if (!count || !excursion_count) {
         return;
     }
 
@@ -212,9 +240,24 @@ static void archive_prm_analyze_chroma_cell(const ArchivePrmFrameView* view,
     const uint64_t chroma_variance = ((uint64_t)variance_u + variance_v) / 2;
     cell->chroma_variance = chroma_variance > UINT32_MAX ? UINT32_MAX : (uint32_t)chroma_variance;
 
+    const uint32_t mean_gradient = gradient_count ? (uint32_t)(gradient_sum / gradient_count) : 0;
+    const uint32_t mean_excursion = (uint32_t)(excursion_sum / excursion_count);
+    cell->mean_abs_chroma_gradient =
+        mean_gradient > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_gradient;
+    cell->mean_abs_chroma_deviation =
+        mean_excursion > UINT16_MAX ? UINT16_MAX : (uint16_t)mean_excursion;
+
     const uint32_t chroma_variance8 =
         archive_prm_normalize_variance(cell->chroma_variance, view->chroma_code_range);
-    cell->chroma_risk = archive_prm_clamp_risk(chroma_variance8 / 32);
+    const uint32_t chroma_gradient8 =
+        archive_prm_normalize_activity(mean_gradient, view->chroma_code_range);
+    const uint32_t chroma_excursion8 =
+        archive_prm_normalize_activity(mean_excursion, view->chroma_excursion_range);
+    const uint32_t variance_risk = chroma_variance8 / 32;
+    const uint32_t edge_risk = chroma_gradient8 * 8;
+    const uint32_t saturation_risk = chroma_excursion8;
+    const uint32_t chroma_risk = MAX(variance_risk, MAX(edge_risk, saturation_risk));
+    cell->chroma_risk = archive_prm_clamp_risk(chroma_risk);
     cell->valid_features |= SVT_AV1_ARCHIVE_PRM_CHROMA_VALID;
 }
 
@@ -238,15 +281,23 @@ static EbErrorType archive_prm_prepare_view(const EbPictureBufferDesc* src,
     view->color_range = (uint8_t)metadata->color_range;
 
     const uint32_t scale = src->bit_depth > 8 ? (1u << (src->bit_depth - 8)) : 1u;
+    const uint32_t ss_x = src->color_format == EB_YUV444 ? 0 : 1;
+    const uint32_t ss_y = src->color_format == EB_YUV444 || src->color_format == EB_YUV422 ? 0 : 1;
+    view->chroma_visible_width = (src->width + ss_x) >> ss_x;
+    view->chroma_visible_height = (src->height + ss_y) >> ss_y;
     if (metadata->color_range == EB_CR_FULL_RANGE) {
         const uint32_t full_code_range = (1u << src->bit_depth) - 1u;
         view->luma_black_code = 0;
         view->luma_code_range = full_code_range;
         view->chroma_code_range = full_code_range;
+        view->chroma_center_code = (full_code_range + 1u) / 2u;
+        view->chroma_excursion_range = (full_code_range + 1u) / 2u;
     } else {
         view->luma_black_code = 16u * scale;
         view->luma_code_range = 219u * scale;
         view->chroma_code_range = 224u * scale;
+        view->chroma_center_code = 128u * scale;
+        view->chroma_excursion_range = 112u * scale;
     }
 
     if (src->bit_depth == EB_EIGHT_BIT) {

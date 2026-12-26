@@ -37,6 +37,8 @@ typedef struct SvtAv1ArchivePrmCell {
     uint16_t mean_luma; /* raw input code values */
     uint16_t mean_abs_gradient;
     uint16_t mean_abs_laplacian;
+    uint16_t mean_abs_chroma_gradient;
+    uint16_t mean_abs_chroma_deviation;
     uint8_t  normalized_mean_luma; /* normalized to 0..255 active luma range */
     uint8_t  reserved0;
     uint32_t luma_variance;
